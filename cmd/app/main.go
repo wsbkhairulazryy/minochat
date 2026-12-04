@@ -3,12 +3,14 @@
 //	app serve            run the web app and webhooks
 //	app worker           run background jobs
 //	app migrate [up|down|status]
+//	app create-admin -org NAME -name NAME -email EMAIL
 //	app version
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,12 +19,21 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/cache"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/config"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/database"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/logging"
+	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
+	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
+	"github.com/wsbkhairulazryy/minochat/internal/platform/secretbox"
 	"github.com/wsbkhairulazryy/minochat/internal/server"
+	"github.com/wsbkhairulazryy/minochat/internal/store"
+	"github.com/wsbkhairulazryy/minochat/internal/user"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -34,6 +45,8 @@ commands:
   serve                     run the web app and webhooks
   worker                    run background jobs
   migrate [up|down|status]  change the database schema (default: up)
+  create-admin              create an admin and print a link to set their password
+                            flags: -org "Company name" -name "Full name" -email address
   version                   print the version`
 
 func main() {
@@ -77,28 +90,96 @@ func run(args []string) error {
 		}
 		defer pool.Close()
 		return database.Migrate(ctx, pool, log, direction)
+	case "create-admin":
+		return createAdmin(ctx, cfg, log, args[1:])
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 	}
 }
 
-func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+// app holds the shared services.
+type app struct {
+	pool  *pgxpool.Pool
+	rdb   *redis.Client
+	jobs  *jobs.Client
+	auth  *auth.Service
+	users *user.Service
+}
+
+func (a *app) close() {
+	if a.rdb != nil {
+		a.rdb.Close()
+	}
+	a.pool.Close()
+}
+
+// build connects to everything and creates the services. With work set,
+// the job client also processes jobs.
+func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) (*app, error) {
 	pool, err := database.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer pool.Close()
+	a := &app{pool: pool}
 
-	rdb, err := cache.Open(ctx, cfg.RedisURL)
+	if a.rdb, err = cache.Open(ctx, cfg.RedisURL); err != nil {
+		a.close()
+		return nil, err
+	}
+	box, err := secretbox.New(cfg.SecretKey)
+	if err != nil {
+		a.close()
+		return nil, fmt.Errorf("APP_SECRET_KEY: %w", err)
+	}
+	mailer := mail.SMTP{
+		Host: cfg.SMTPHost, Port: cfg.SMTPPort,
+		Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
+		From: cfg.MailFrom, FromName: cfg.MailFromName,
+	}
+	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer}, work); err != nil {
+		a.close()
+		return nil, fmt.Errorf("job client: %w", err)
+	}
+	a.auth = auth.NewService(auth.Deps{
+		Pool: pool, Box: box, Limiter: ratelimit.NewRedis(a.rdb),
+		Outbox: jobs.Outbox{Client: a.jobs}, BaseURL: cfg.BaseURL, Log: log,
+	})
+	a.users = user.NewService(pool, a.auth)
+	return a, nil
+}
+
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	a, err := build(ctx, cfg, log, cfg.EmbeddedWorker)
 	if err != nil {
 		return err
 	}
-	defer rdb.Close()
+	defer a.close()
 
-	srv := server.New(log, version, server.Options{Styleguide: !cfg.IsProduction()},
-		server.Check{Name: "PostgreSQL", Run: pool.Ping},
-		server.Check{Name: "Redis", Run: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
-	)
+	if cfg.EmbeddedWorker {
+		if err := a.jobs.Start(ctx); err != nil {
+			return fmt.Errorf("start embedded worker: %w", err)
+		}
+		log.Info("background jobs run inside this process (EMBEDDED_WORKER=true)")
+		defer func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+			defer cancel()
+			_ = a.jobs.Stop(stopCtx)
+		}()
+	}
+
+	srv := server.New(server.Deps{
+		Log:     log,
+		Version: version,
+		Options: server.Options{Styleguide: !cfg.IsProduction(), TrustProxyHeaders: cfg.TrustProxyHeaders},
+		Checks: []server.Check{
+			{Name: "PostgreSQL", Run: a.pool.Ping},
+			{Name: "Redis", Run: func(ctx context.Context) error { return a.rdb.Ping(ctx).Err() }},
+		},
+		Sessions: server.NewSessionManager(a.pool, cfg.IsProduction()),
+		Queries:  store.New(a.pool),
+		Auth:     a.auth,
+		Users:    a.users,
+	})
 
 	httpSrv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -131,17 +212,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 }
 
 func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	a, err := build(ctx, cfg, log, true)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer a.close()
 
-	client, err := jobs.NewWorkerClient(pool, log)
-	if err != nil {
-		return fmt.Errorf("job client: %w", err)
-	}
-	if err := client.Start(ctx); err != nil {
+	if err := a.jobs.Start(ctx); err != nil {
 		return fmt.Errorf("start worker: %w", err)
 	}
 	log.Info("worker started")
@@ -150,5 +227,31 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	log.Info("shutting down worker")
 	stopCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	return client.Stop(stopCtx)
+	return a.jobs.Stop(stopCtx)
+}
+
+func createAdmin(ctx context.Context, cfg config.Config, log *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("create-admin", flag.ContinueOnError)
+	org := fs.String("org", "", "organization (company) name")
+	name := fs.String("name", "", "the admin's full name")
+	email := fs.String("email", "", "the admin's work email")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *org == "" || *name == "" || *email == "" {
+		return errors.New(`all flags are required: app create-admin -org "Company" -name "Full Name" -email you@company.com`)
+	}
+
+	a, err := build(ctx, cfg, log, false)
+	if err != nil {
+		return err
+	}
+	defer a.close()
+
+	link, err := a.auth.CreateAdmin(ctx, *org, *name, *email)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\nAdmin created. Open this link within 3 days to set the password:\n\n  %s\n\n", link)
+	return nil
 }

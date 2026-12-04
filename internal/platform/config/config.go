@@ -19,6 +19,26 @@ type Config struct {
 	RedisURL        string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
+
+	// SecretKey (base64, 32 bytes) encrypts 2FA secrets. Changing it
+	// disables every user's 2FA, so keep it safe and stable.
+	SecretKey string
+
+	// TrustProxyHeaders uses X-Forwarded-For / X-Real-IP as the client IP.
+	// Only turn on behind a proxy you control, or clients can fake their IP
+	// and dodge login rate limits.
+	TrustProxyHeaders bool
+
+	// EmbeddedWorker runs background jobs inside `serve`, so development
+	// needs one process. Production runs `worker` separately.
+	EmbeddedWorker bool
+
+	SMTPHost     string
+	SMTPPort     string
+	SMTPUsername string
+	SMTPPassword string
+	MailFrom     string // address only
+	MailFromName string
 }
 
 // IsProduction reports whether the app runs in production mode.
@@ -32,6 +52,14 @@ func Load() (Config, error) {
 		BaseURL:     get("BASE_URL", "http://localhost:8080"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		RedisURL:    get("REDIS_URL", "redis://localhost:6379/0"),
+		SecretKey:   os.Getenv("APP_SECRET_KEY"),
+
+		SMTPHost:     get("SMTP_HOST", "localhost"),
+		SMTPPort:     get("SMTP_PORT", "1025"),
+		SMTPUsername: os.Getenv("SMTP_USERNAME"),
+		SMTPPassword: os.Getenv("SMTP_PASSWORD"),
+		MailFrom:     get("MAIL_FROM", "no-reply@minochat.local"),
+		MailFromName: get("MAIL_FROM_NAME", "MinoChat"),
 	}
 
 	var errs []error
@@ -41,6 +69,18 @@ func Load() (Config, error) {
 	}
 	if cfg.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
+	}
+
+	if cfg.SecretKey == "" {
+		errs = append(errs, errors.New("APP_SECRET_KEY is required (generate one with: openssl rand -base64 32)"))
+	}
+
+	var err error
+	if cfg.TrustProxyHeaders, err = getBool("TRUST_PROXY_HEADERS", false); err != nil {
+		errs = append(errs, err)
+	}
+	if cfg.EmbeddedWorker, err = getBool("EMBEDDED_WORKER", false); err != nil {
+		errs = append(errs, err)
 	}
 
 	if err := cfg.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {
@@ -54,6 +94,18 @@ func Load() (Config, error) {
 	cfg.ShutdownTimeout = timeout
 
 	return cfg, errors.Join(errs...)
+}
+
+func getBool(key string, fallback bool) (bool, error) {
+	switch strings.ToLower(get(key, "")) {
+	case "":
+		return fallback, nil
+	case "1", "true", "yes":
+		return true, nil
+	case "0", "false", "no":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s must be true or false", key)
 }
 
 func get(key, fallback string) string {

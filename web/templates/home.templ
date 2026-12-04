@@ -17,30 +17,45 @@ func formatLatency(d time.Duration) string {
 	return d.Round(time.Millisecond).String()
 }
 
-templ Home(version string) {
-	@Layout("System status") {
-		<main class="mx-auto max-w-[1200px] px-6 py-16">
-			<div class="max-w-xl">
-				<h1 class="text-heading-sm">System status</h1>
-				<p class="mt-3 text-stone-gray">
-					The services MinoChat depends on. This page refreshes every 15 seconds.
-				</p>
-				<section class="card mt-10" aria-labelledby="services-heading">
-					<div class="flex items-center justify-between">
-						<h2 id="services-heading" class="font-emphasis">Services</h2>
-						<button type="button" class="btn btn-secondary" hx-get="/partials/status" hx-target="#status">
-							Check again
-						</button>
-					</div>
-					<div id="status" class="mt-2" hx-get="/partials/status" hx-trigger="load, every 15s" aria-live="polite">
-						<p class="py-3 text-body-sm text-stone-gray">Checking services…</p>
-					</div>
-				</section>
-				<p class="mt-6 text-caption text-stone-gray">
-					Version <span class="tabular-nums">{ version }</span>
-				</p>
+// DashboardPage is the home page after logging in. The inbox replaces it in Phase 2.
+templ DashboardPage(firstName string) {
+	@AppLayout("Home", NavHome) {
+		<h1 class="text-heading-lg">Hello, { firstName }</h1>
+		<p class="mt-3 max-w-xl text-stone-gray">
+			Your conversations and tickets will appear here. For now, you can set up your account.
+		</p>
+		<div class="mt-12 grid gap-4 md:grid-cols-2">
+			<a href="/account" class="card block p-6 hover:border-ink-charcoal/30">
+				<p class="text-label font-emphasis">Account and security</p>
+				<p class="mt-1 text-stone-gray">Change your password and turn on two-step login.</p>
+			</a>
+			if v := viewerFrom(ctx); v != nil && v.CanUsers {
+				<a href="/users" class="card block p-6 hover:border-ink-charcoal/30">
+					<p class="text-label font-emphasis">Users</p>
+					<p class="mt-1 text-stone-gray">Invite your team and choose what each person can do.</p>
+				</a>
+			}
+		</div>
+	}
+}
+
+templ StatusPage(version string) {
+	@AppLayout("System status", NavStatus) {
+		@PageHeader("System status", "The services MinoChat depends on. This page refreshes every 15 seconds.")
+		<section class="card max-w-xl" aria-labelledby="services-heading">
+			<div class="flex items-center justify-between">
+				<h2 id="services-heading" class="font-emphasis">Services</h2>
+				<button type="button" class="btn btn-secondary" hx-get="/partials/status" hx-target="#status">
+					Check again
+				</button>
 			</div>
-		</main>
+			<div id="status" class="mt-2" hx-get="/partials/status" hx-trigger="load, every 15s" aria-live="polite">
+				<p class="py-3 text-body-sm text-stone-gray">Checking services…</p>
+			</div>
+		</section>
+		<p class="mt-6 text-caption text-stone-gray">
+			Version <span class="tabular-nums">{ version }</span>
+		</p>
 	}
 }
 

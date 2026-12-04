@@ -1,0 +1,78 @@
+package templates
+
+// AuditRow is one entry in the audit log.
+type AuditRow struct {
+	When    string // "4 Dec 2026, 14:05"
+	ISO     string // for the <time> element
+	Actor   string
+	Action  string
+	Target  string
+	Details string
+	IP      string
+	Failed  bool
+}
+
+templ AuditPage(rows []AuditRow, nextBefore int64) {
+	@AppLayout("Audit log", NavAudit) {
+		@PageHeader("Audit log", "Sign-ins, account changes and other security events, newest first.")
+		<div class="card overflow-x-auto p-0">
+			<table class="w-full text-left text-body-sm">
+				<thead class="border-b border-soft-mist text-stone-gray">
+					<tr>
+						<th scope="col" class="px-4 py-3 font-emphasis">When</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">Who</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">What</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">IP address</th>
+					</tr>
+				</thead>
+				<tbody id="audit-rows" class="divide-y divide-soft-mist">
+					@AuditRows(rows, nextBefore)
+				</tbody>
+			</table>
+			if len(rows) == 0 {
+				<p class="px-4 py-8 text-center text-stone-gray">Nothing recorded yet.</p>
+			}
+		</div>
+	}
+}
+
+// AuditRows renders a page of rows plus a "Show more" row that loads the next page.
+templ AuditRows(rows []AuditRow, nextBefore int64) {
+	for _, r := range rows {
+		<tr>
+			<td class="whitespace-nowrap px-4 py-3 tabular-nums text-stone-gray">
+				<time datetime={ r.ISO }>{ r.When }</time>
+			</td>
+			<td class="px-4 py-3">{ r.Actor }</td>
+			<td class="px-4 py-3">
+				if r.Failed {
+					<span class="status status-down">{ r.Action }</span>
+				} else {
+					{ r.Action }
+				}
+				if r.Target != "" {
+					<span class="text-stone-gray">· { r.Target }</span>
+				}
+				if r.Details != "" {
+					<p class="text-stone-gray">{ r.Details }</p>
+				}
+			</td>
+			<td class="px-4 py-3 tabular-nums text-stone-gray">{ r.IP }</td>
+		</tr>
+	}
+	if nextBefore > 0 {
+		<tr id="audit-more">
+			<td colspan="4" class="px-4 py-3 text-center">
+				<button
+					type="button"
+					class="btn btn-ghost"
+					hx-get={ "/audit?before=" + i64toa(nextBefore) }
+					hx-target="#audit-more"
+					hx-swap="outerHTML"
+				>
+					Show older entries
+				</button>
+			</td>
+		</tr>
+	}
+}

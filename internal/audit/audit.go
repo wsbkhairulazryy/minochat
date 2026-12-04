@@ -1,0 +1,100 @@
+// Package audit records who did what, for the audit log.
+package audit
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/google/uuid"
+
+	"github.com/wsbkhairulazryy/minochat/internal/store"
+)
+
+// Actions recorded in the audit log.
+const (
+	LoginSucceeded       = "login.succeeded"
+	LoginFailed          = "login.failed"
+	Logout               = "logout"
+	PasswordResetRequest = "password.reset_requested"
+	PasswordSet          = "password.set"
+	PasswordChanged      = "password.changed"
+	TwoFactorEnabled     = "2fa.enabled"
+	TwoFactorDisabled    = "2fa.disabled"
+	RecoveryCodesRenewed = "2fa.recovery_codes_renewed"
+	RecoveryCodeUsed     = "2fa.recovery_code_used"
+	UserInvited          = "user.invited"
+	UserInviteResent     = "user.invite_resent"
+	UserUpdated          = "user.updated"
+	UserDisabled         = "user.disabled"
+	UserEnabled          = "user.enabled"
+	UserTwoFactorReset   = "user.2fa_reset"
+	AdminBootstrapped    = "user.admin_created"
+)
+
+// Labels are human-readable names for the actions.
+var Labels = map[string]string{
+	LoginSucceeded:       "Logged in",
+	LoginFailed:          "Failed login",
+	Logout:               "Logged out",
+	PasswordResetRequest: "Requested a password reset",
+	PasswordSet:          "Set a password from an email link",
+	PasswordChanged:      "Changed password",
+	TwoFactorEnabled:     "Turned on two-step login",
+	TwoFactorDisabled:    "Turned off two-step login",
+	RecoveryCodesRenewed: "Created new recovery codes",
+	RecoveryCodeUsed:     "Logged in with a recovery code",
+	UserInvited:          "Invited a user",
+	UserInviteResent:     "Resent an invitation",
+	UserUpdated:          "Changed a user",
+	UserDisabled:         "Disabled a user",
+	UserEnabled:          "Re-enabled a user",
+	UserTwoFactorReset:   "Reset a user's two-step login",
+	AdminBootstrapped:    "First admin created",
+}
+
+// Entry is one audit record.
+type Entry struct {
+	OrgID      uuid.UUID
+	ActorID    *uuid.UUID // nil for system actions or unknown users
+	Action     string
+	TargetType string // such as "user"
+	TargetID   string
+	Meta       map[string]any
+}
+
+type requestInfoKey struct{}
+
+type requestInfo struct{ ip, userAgent string }
+
+// WithRequest stores the client's IP and browser for entries recorded later
+// in the same request.
+func WithRequest(ctx context.Context, ip, userAgent string) context.Context {
+	if len(userAgent) > 255 {
+		userAgent = userAgent[:255]
+	}
+	return context.WithValue(ctx, requestInfoKey{}, requestInfo{ip, userAgent})
+}
+
+// Record saves an entry. Pass a transaction-bound store.Queries to save it
+// together with the change it describes.
+func Record(ctx context.Context, q store.Querier, e Entry) error {
+	meta := []byte("{}")
+	if len(e.Meta) > 0 {
+		b, err := json.Marshal(e.Meta)
+		if err != nil {
+			return err
+		}
+		meta = b
+	}
+	info, _ := ctx.Value(requestInfoKey{}).(requestInfo)
+	return q.CreateAuditLog(ctx, store.CreateAuditLogParams{
+		OrganizationID: e.OrgID,
+		ActorUserID:    e.ActorID,
+		Action:         e.Action,
+		TargetType:     e.TargetType,
+		TargetID:       e.TargetID,
+		Ip:             info.ip,
+		UserAgent:      info.userAgent,
+		Metadata:       meta,
+	})
+}

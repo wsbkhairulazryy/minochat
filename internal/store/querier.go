@@ -11,14 +11,40 @@ import (
 )
 
 type Querier interface {
+	// Succeeds only if the step is newer than the last one used.
+	AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPStepParams) (int64, error)
+	CountActiveAdmins(ctx context.Context, organizationID uuid.UUID) (int64, error)
+	CountUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
+	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
+	CreatePasswordToken(ctx context.Context, arg CreatePasswordTokenParams) (PasswordToken, error)
+	CreateRecoveryCode(ctx context.Context, arg CreateRecoveryCodeParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
+	DisableUserTOTP(ctx context.Context, id uuid.UUID) error
+	EnableUserTOTP(ctx context.Context, arg EnableUserTOTPParams) error
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
+	GetUsablePasswordToken(ctx context.Context, tokenHash []byte) (PasswordToken, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
+	GetUserInOrganization(ctx context.Context, arg GetUserInOrganizationParams) (User, error)
+	// Newest first. Pass before_id = 0 for the first page.
+	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	ListUsersByOrganization(ctx context.Context, organizationID uuid.UUID) ([]User, error)
+	// Same password, stronger hash settings: sessions stay valid.
+	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) error
+	// Invalidates every unused link for a user.
+	RevokePasswordTokens(ctx context.Context, userID uuid.UUID) error
+	// Also ends every existing session for the user.
+	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
+	SetUserStatus(ctx context.Context, arg SetUserStatusParams) error
+	TouchUserLogin(ctx context.Context, id uuid.UUID) error
+	UpdateUserName(ctx context.Context, arg UpdateUserNameParams) error
+	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
+	UsePasswordToken(ctx context.Context, id uuid.UUID) (int64, error)
+	UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)

@@ -1,0 +1,137 @@
+package templates
+
+// AccountView is what the account page shows.
+type AccountView struct {
+	Name          string
+	Email         string
+	RoleLabel     string
+	TwoFactorOn   bool
+	CodesLeft     int64
+	ProfileForm   Form
+	PasswordForm  Form
+	TwoFactorForm Form
+}
+
+templ AccountPage(a AccountView) {
+	@AppLayout("Account and security", NavAccount) {
+		@PageHeader("Account and security", "")
+		<div class="grid max-w-3xl gap-6">
+			<section class="card p-6" aria-labelledby="profile-heading">
+				<h2 id="profile-heading" class="text-label font-emphasis">Profile</h2>
+				<dl class="mt-4 grid grid-cols-[8rem_1fr] gap-y-2 text-body-sm">
+					<dt class="text-stone-gray">Email</dt>
+					<dd>{ a.Email }</dd>
+					<dt class="text-stone-gray">Role</dt>
+					<dd>{ a.RoleLabel }</dd>
+				</dl>
+				<form method="post" action="/account/profile" class="mt-6 flex max-w-md items-end gap-3">
+					<div class="flex-1">
+						@Field(a.ProfileForm, FieldOpts{Name: "name", Label: "Your name", Autocomplete: "name", Required: true, MaxLength: 100})
+					</div>
+					<button type="submit" class="btn btn-secondary">Save</button>
+				</form>
+			</section>
+			<section class="card p-6" aria-labelledby="password-heading">
+				<h2 id="password-heading" class="text-label font-emphasis">Password</h2>
+				<p class="mt-1 text-body-sm text-stone-gray">Changing it logs you out everywhere else.</p>
+				<form method="post" action="/account/password" class="mt-6 max-w-md space-y-5" novalidate>
+					@FormError(a.PasswordForm)
+					<input type="text" name="username" value={ a.Email } autocomplete="username" class="hidden" aria-hidden="true" tabindex="-1"/>
+					@Field(a.PasswordForm, FieldOpts{Name: "current_password", Label: "Current password", Type: "password", Autocomplete: "current-password", Required: true})
+					@Field(a.PasswordForm, FieldOpts{Name: "new_password", Label: "New password", Type: "password", Autocomplete: "new-password", Required: true, Hint: "At least 12 characters."})
+					@Field(a.PasswordForm, FieldOpts{Name: "confirm", Label: "Type the new password again", Type: "password", Autocomplete: "new-password", Required: true})
+					<button type="submit" class="btn btn-primary">Change password</button>
+				</form>
+			</section>
+			<section class="card p-6" aria-labelledby="twofactor-heading" id="two-step">
+				<div class="flex flex-wrap items-center gap-3">
+					<h2 id="twofactor-heading" class="text-label font-emphasis">Two-step login</h2>
+					if a.TwoFactorOn {
+						<span class="status status-ok">On</span>
+					} else {
+						<span class="badge">Off</span>
+					}
+				</div>
+				if a.TwoFactorOn {
+					<p class="mt-1 text-body-sm text-stone-gray">
+						After your password, you enter a code from your authenticator app.
+						You have <span class="font-emphasis tabular-nums">{ itoa(int(a.CodesLeft)) }</span> unused recovery codes.
+					</p>
+					<div class="mt-6 flex flex-wrap items-start gap-8">
+						<form method="post" action="/account/recovery-codes" hx-confirm="Your current recovery codes will stop working. Continue?">
+							<button type="submit" class="btn btn-secondary">Get new recovery codes</button>
+						</form>
+						<form method="post" action="/account/2fa/disable" class="flex max-w-md flex-1 items-end gap-3" novalidate>
+							<div class="flex-1">
+								@FormError(a.TwoFactorForm)
+								@Field(a.TwoFactorForm, FieldOpts{Name: "password", Label: "Password to turn it off", Type: "password", Autocomplete: "current-password", Required: true})
+							</div>
+							<button type="submit" class="btn btn-ghost border border-soft-mist">Turn off</button>
+						</form>
+					</div>
+				} else {
+					<p class="mt-1 max-w-xl text-body-sm text-stone-gray">
+						Protects your account even if someone learns your password. You'll need an authenticator app such as Google Authenticator, Microsoft Authenticator or 1Password.
+					</p>
+					<a href="/account/2fa/setup" class="btn btn-primary mt-6">Turn on two-step login</a>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ TwoFactorSetupPage(f Form, qrDataURI, secret string) {
+	@AppLayout("Turn on two-step login", NavAccount) {
+		@PageHeader("Turn on two-step login", "")
+		<div class="card max-w-3xl p-6">
+			<ol class="grid gap-8 md:grid-cols-[auto_1fr]">
+				<li class="md:row-span-2">
+					<p class="font-emphasis">1. Scan this code with your authenticator app</p>
+					<img src={ templ.SafeURL(qrDataURI) } alt="QR code for adding MinoChat to an authenticator app" width="200" height="200" class="mt-4 rounded-lg border border-soft-mist"/>
+					<p class="mt-3 text-body-sm text-stone-gray">Can't scan it? Enter this key instead:</p>
+					<p class="mt-1 select-all break-all font-mono text-body-sm">{ groupSecret(secret) }</p>
+				</li>
+				<li>
+					<p class="font-emphasis">2. Enter the 6-digit code the app shows</p>
+					<form method="post" action="/account/2fa/setup" class="mt-4 max-w-xs space-y-5" novalidate>
+						@FormError(f)
+						@Field(f, FieldOpts{Name: "code", Label: "Code", Autocomplete: "one-time-code", Inputmode: "numeric", Required: true, Autofocus: true, MaxLength: 7})
+						<div class="flex gap-3">
+							<button type="submit" class="btn btn-primary">Turn on</button>
+							<a href="/account" class="btn btn-ghost">Cancel</a>
+						</div>
+					</form>
+				</li>
+			</ol>
+		</div>
+	}
+}
+
+templ RecoveryCodesPage(codes []string) {
+	@AppLayout("Recovery codes", NavAccount) {
+		@PageHeader("Save your recovery codes", "If you lose your phone, each code lets you log in once. This is the only time we'll show them.")
+		<div class="card max-w-xl p-6">
+			<ul class="grid grid-cols-2 gap-x-8 gap-y-2 font-mono text-body tabular-nums" aria-label="Recovery codes">
+				for _, c := range codes {
+					<li class="select-all">{ c }</li>
+				}
+			</ul>
+			<p class="mt-6 text-body-sm text-stone-gray">
+				Keep them somewhere safe, such as a password manager. Print or copy them now.
+			</p>
+			<a href="/account" class="btn btn-primary mt-6">I've saved my codes</a>
+		</div>
+	}
+}
+
+// groupSecret splits a key into groups of four for easier typing.
+func groupSecret(s string) string {
+	var out []byte
+	for i := 0; i < len(s); i++ {
+		if i > 0 && i%4 == 0 {
+			out = append(out, ' ')
+		}
+		out = append(out, s[i])
+	}
+	return string(out)
+}

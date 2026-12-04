@@ -1,0 +1,230 @@
+package templates
+
+// UserRow is one person in the users table.
+type UserRow struct {
+	ID        string
+	Name      string
+	Email     string
+	RoleLabel string
+	State     string // "active", "invited" or "disabled"
+	TwoFactor bool
+	LastLogin string
+	IsSelf    bool
+}
+
+// RoleOption is one choice in the role picker.
+type RoleOption struct {
+	Value       string
+	Label       string
+	Description string
+}
+
+// UserFormView is the invite or edit page.
+type UserFormView struct {
+	Editing   bool
+	CanManage bool
+	Row       UserRow // set when editing
+	Form      Form
+	Roles     []RoleOption
+}
+
+templ UsersPage(rows []UserRow, canManage bool) {
+	@AppLayout("Users", NavUsers) {
+		@PageHeader("Users", "Everyone who can log in to MinoChat, and what they can do.") {
+			if canManage {
+				<a href="/users/new" class="btn btn-primary">Invite someone</a>
+			}
+		}
+		<div class="card overflow-x-auto p-0">
+			<table class="w-full text-left text-body-sm">
+				<thead class="border-b border-soft-mist text-stone-gray">
+					<tr>
+						<th scope="col" class="px-4 py-3 font-emphasis">Name</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">Role</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">Status</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">Two-step login</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">Last login</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-soft-mist">
+					for _, u := range rows {
+						<tr class={ templ.KV("text-stone-gray", u.State == "disabled") }>
+							<td class="px-4 py-3">
+								<a href={ templ.SafeURL("/users/" + u.ID) } class="font-emphasis text-ink-charcoal hover:underline">{ u.Name }</a>
+								if u.IsSelf {
+									<span class="ml-1 text-stone-gray">(you)</span>
+								}
+								<p class="text-stone-gray">{ u.Email }</p>
+							</td>
+							<td class="px-4 py-3">{ u.RoleLabel }</td>
+							<td class="px-4 py-3">@userState(u.State)</td>
+							<td class="px-4 py-3">
+								if u.TwoFactor {
+									On
+								} else {
+									<span class="text-stone-gray">Off</span>
+								}
+							</td>
+							<td class="px-4 py-3 tabular-nums">{ u.LastLogin }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+templ userState(state string) {
+	switch state {
+		case "invited":
+			<span class="badge">Invited</span>
+		case "disabled":
+			<span class="status status-down">Disabled</span>
+		default:
+			<span class="status status-ok">Active</span>
+	}
+}
+
+templ UserFormPage(v UserFormView) {
+	@AppLayout(userFormTitle(v), NavUsers) {
+		<p class="mb-4 text-body-sm"><a href="/users" class="link">← All users</a></p>
+		if v.Editing {
+			@PageHeader(v.Row.Name, v.Row.Email) {
+				@userState(v.Row.State)
+			}
+		} else {
+			@PageHeader("Invite someone", "They'll get an email with a link to set their password. The link works for 3 days.")
+		}
+		<div class="grid max-w-3xl gap-6">
+			if v.CanManage {
+				<form method="post" action={ templ.SafeURL(userFormAction(v)) } class="card space-y-6 p-6" novalidate>
+					@FormError(v.Form)
+					@Field(v.Form, FieldOpts{Name: "name", Label: "Name", Autocomplete: "off", Required: true, Autofocus: !v.Editing, MaxLength: 100})
+					if !v.Editing {
+						@Field(v.Form, FieldOpts{Name: "email", Label: "Work email", Type: "email", Autocomplete: "off", Required: true})
+					}
+					<fieldset
+						if v.Form.Err("role") != "" {
+							aria-describedby="role-error"
+						}
+					>
+						<legend class="label">Role</legend>
+						if v.Editing && v.Row.IsSelf {
+							<p class="hint mb-3">You can't change your own role. Ask another admin.</p>
+						}
+						<div class="grid gap-3 sm:grid-cols-3">
+							for _, r := range v.Roles {
+								<label class="flex cursor-pointer flex-col gap-1 rounded-lg border border-soft-mist bg-paper-white p-4 has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40 has-[:checked]:shadow-subtle has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
+									<span class="flex items-center gap-2 font-emphasis">
+										<input
+											type="radio"
+											name="role"
+											value={ r.Value }
+											class="accent-midnight-wine"
+											checked?={ v.Form.Value("role") == r.Value }
+											disabled?={ v.Editing && v.Row.IsSelf }
+										/>
+										{ r.Label }
+									</span>
+									<span class="text-body-sm text-stone-gray">{ r.Description }</span>
+								</label>
+							}
+						</div>
+						if v.Editing && v.Row.IsSelf {
+							<input type="hidden" name="role" value={ v.Form.Value("role") }/>
+						}
+						if v.Form.Err("role") != "" {
+							<p class="error" id="role-error">{ v.Form.Err("role") }</p>
+						}
+					</fieldset>
+					<div class="flex gap-3">
+						<button type="submit" class="btn btn-primary">
+							if v.Editing {
+								Save changes
+							} else {
+								Send invitation
+							}
+						</button>
+						<a href="/users" class="btn btn-ghost">Cancel</a>
+					</div>
+				</form>
+			} else {
+				<div class="card p-6">
+					<dl class="grid grid-cols-[10rem_1fr] gap-y-2 text-body-sm">
+						<dt class="text-stone-gray">Role</dt>
+						<dd>{ v.Row.RoleLabel }</dd>
+						<dt class="text-stone-gray">Two-step login</dt>
+						<dd>{ onOff(v.Row.TwoFactor) }</dd>
+						<dt class="text-stone-gray">Last login</dt>
+						<dd>{ v.Row.LastLogin }</dd>
+					</dl>
+				</div>
+			}
+			if v.Editing && v.CanManage && !v.Row.IsSelf {
+				@userActions(v.Row)
+			}
+		</div>
+	}
+}
+
+templ userActions(u UserRow) {
+	<section class="card p-6" aria-labelledby="actions-heading">
+		<h2 id="actions-heading" class="text-label font-emphasis">Account access</h2>
+		<ul class="mt-4 divide-y divide-soft-mist">
+			if u.State == "invited" {
+				@userAction(u.ID, "resend-invite", "Resend invitation", "Sends a new link. Earlier links stop working.", "")
+			}
+			if u.TwoFactor {
+				@userAction(u.ID, "reset-2fa", "Reset two-step login",
+					"For when they've lost their phone and recovery codes. They'll be logged out and can set it up again.",
+					"Turn off two-step login for "+u.Name+"?")
+			}
+			if u.State == "disabled" {
+				@userAction(u.ID, "enable", "Re-enable account", "They can log in again with their existing password.", "")
+			} else {
+				@userAction(u.ID, "disable", "Disable account",
+					"They're logged out at once and can't log in. Their history stays.",
+					"Disable "+u.Name+"? They'll be logged out at once.")
+			}
+		</ul>
+	</section>
+}
+
+templ userAction(id, action, label, description, confirm string) {
+	<li class="flex flex-wrap items-center justify-between gap-4 py-4 first:pt-0 last:pb-0">
+		<div class="max-w-md">
+			<p class="font-emphasis">{ label }</p>
+			<p class="text-body-sm text-stone-gray">{ description }</p>
+		</div>
+		<form
+			method="post"
+			action={ templ.SafeURL("/users/" + id + "/" + action) }
+			if confirm != "" {
+				hx-confirm={ confirm }
+			}
+		>
+			<button type="submit" class="btn btn-secondary">{ label }</button>
+		</form>
+	</li>
+}
+
+func userFormTitle(v UserFormView) string {
+	if v.Editing {
+		return v.Row.Name
+	}
+	return "Invite someone"
+}
+
+func userFormAction(v UserFormView) string {
+	if v.Editing {
+		return "/users/" + v.Row.ID
+	}
+	return "/users"
+}
+
+func onOff(b bool) string {
+	if b {
+		return "On"
+	}
+	return "Off"
+}

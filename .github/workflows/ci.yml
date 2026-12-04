@@ -21,6 +21,10 @@ jobs:
           --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       DATABASE_URL: postgres://minochat:minochat@localhost:5432/minochat?sslmode=disable
+      # The end-to-end tests create and drop their own databases on this server.
+      TEST_DATABASE_URL: postgres://minochat:minochat@localhost:5432/minochat?sslmode=disable
+      # Throwaway key for CI only.
+      APP_SECRET_KEY: Y2ktb25seS1rZXktbm90LWZvci1wcm9kdWN0aW9uISE=
     steps:
       - uses: actions/checkout@v4
 
@@ -45,6 +49,7 @@ jobs:
       - name: Migrations apply and roll back
         run: |
           go run ./cmd/app migrate up
+          go run ./cmd/app migrate down
           go run ./cmd/app migrate down
           go run ./cmd/app migrate up
 

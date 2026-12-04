@@ -12,6 +12,48 @@ import (
 	"github.com/google/uuid"
 )
 
+type PasswordTokenPurpose string
+
+const (
+	PasswordTokenPurposeReset  PasswordTokenPurpose = "reset"
+	PasswordTokenPurposeInvite PasswordTokenPurpose = "invite"
+)
+
+func (e *PasswordTokenPurpose) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PasswordTokenPurpose(s)
+	case string:
+		*e = PasswordTokenPurpose(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PasswordTokenPurpose: %T", src)
+	}
+	return nil
+}
+
+type NullPasswordTokenPurpose struct {
+	PasswordTokenPurpose PasswordTokenPurpose `json:"password_token_purpose"`
+	Valid                bool                 `json:"valid"` // Valid is true if PasswordTokenPurpose is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPasswordTokenPurpose) Scan(value interface{}) error {
+	if value == nil {
+		ns.PasswordTokenPurpose, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PasswordTokenPurpose.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPasswordTokenPurpose) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PasswordTokenPurpose), nil
+}
+
 type UserRole string
 
 const (
@@ -97,6 +139,19 @@ func (ns NullUserStatus) Value() (driver.Value, error) {
 	return string(ns.UserStatus), nil
 }
 
+type AuditLog struct {
+	ID             int64      `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	ActorUserID    *uuid.UUID `json:"actor_user_id"`
+	Action         string     `json:"action"`
+	TargetType     string     `json:"target_type"`
+	TargetID       string     `json:"target_id"`
+	Ip             string     `json:"ip"`
+	UserAgent      string     `json:"user_agent"`
+	Metadata       []byte     `json:"metadata"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
 type Organization struct {
 	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
@@ -106,15 +161,42 @@ type Organization struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type PasswordToken struct {
+	ID        uuid.UUID            `json:"id"`
+	UserID    uuid.UUID            `json:"user_id"`
+	TokenHash []byte               `json:"token_hash"`
+	Purpose   PasswordTokenPurpose `json:"purpose"`
+	ExpiresAt time.Time            `json:"expires_at"`
+	UsedAt    *time.Time           `json:"used_at"`
+	CreatedAt time.Time            `json:"created_at"`
+}
+
+type RecoveryCode struct {
+	ID       uuid.UUID  `json:"id"`
+	UserID   uuid.UUID  `json:"user_id"`
+	CodeHash []byte     `json:"code_hash"`
+	UsedAt   *time.Time `json:"used_at"`
+}
+
+type Session struct {
+	Token  string    `json:"token"`
+	Data   []byte    `json:"data"`
+	Expiry time.Time `json:"expiry"`
+}
+
 type User struct {
 	ID             uuid.UUID  `json:"id"`
 	OrganizationID uuid.UUID  `json:"organization_id"`
 	Email          string     `json:"email"`
 	Name           string     `json:"name"`
-	PasswordHash   string     `json:"password_hash"`
+	PasswordHash   *string    `json:"password_hash"`
 	Role           UserRole   `json:"role"`
 	Status         UserStatus `json:"status"`
 	LastLoginAt    *time.Time `json:"last_login_at"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
+	AuthVersion    int32      `json:"auth_version"`
+	TotpSecretEnc  []byte     `json:"totp_secret_enc"`
+	TotpEnabledAt  *time.Time `json:"totp_enabled_at"`
+	TotpLastStep   int64      `json:"totp_last_step"`
 }

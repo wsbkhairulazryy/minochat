@@ -11,6 +11,37 @@ import (
 	"github.com/google/uuid"
 )
 
+const advanceUserTOTPStep = `-- name: AdvanceUserTOTPStep :execrows
+UPDATE users SET totp_last_step = $1
+WHERE id = $2 AND totp_last_step < $1
+`
+
+type AdvanceUserTOTPStepParams struct {
+	Step int64     `json:"step"`
+	ID   uuid.UUID `json:"id"`
+}
+
+// Succeeds only if the step is newer than the last one used.
+func (q *Queries) AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPStepParams) (int64, error) {
+	result, err := q.db.Exec(ctx, advanceUserTOTPStep, arg.Step, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countActiveAdmins = `-- name: CountActiveAdmins :one
+SELECT count(*) FROM users
+WHERE organization_id = $1 AND role = 'admin' AND status = 'active'
+`
+
+func (q *Queries) CountActiveAdmins(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveAdmins, organizationID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUsers = `-- name: CountUsers :one
 SELECT count(*) FROM users
 `
@@ -25,14 +56,14 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (organization_id, email, name, password_hash, role)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at
+RETURNING id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step
 `
 
 type CreateUserParams struct {
 	OrganizationID uuid.UUID `json:"organization_id"`
 	Email          string    `json:"email"`
 	Name           string    `json:"name"`
-	PasswordHash   string    `json:"password_hash"`
+	PasswordHash   *string   `json:"password_hash"`
 	Role           UserRole  `json:"role"`
 }
 
@@ -56,12 +87,43 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AuthVersion,
+		&i.TotpSecretEnc,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
+const disableUserTOTP = `-- name: DisableUserTOTP :exec
+UPDATE users SET totp_secret_enc = NULL, totp_enabled_at = NULL, totp_last_step = 0,
+    auth_version = auth_version + 1
+WHERE id = $1
+`
+
+func (q *Queries) DisableUserTOTP(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, disableUserTOTP, id)
+	return err
+}
+
+const enableUserTOTP = `-- name: EnableUserTOTP :exec
+UPDATE users SET totp_secret_enc = $2, totp_enabled_at = now(), totp_last_step = $3
+WHERE id = $1
+`
+
+type EnableUserTOTPParams struct {
+	ID            uuid.UUID `json:"id"`
+	TotpSecretEnc []byte    `json:"totp_secret_enc"`
+	TotpLastStep  int64     `json:"totp_last_step"`
+}
+
+func (q *Queries) EnableUserTOTP(ctx context.Context, arg EnableUserTOTPParams) error {
+	_, err := q.db.Exec(ctx, enableUserTOTP, arg.ID, arg.TotpSecretEnc, arg.TotpLastStep)
+	return err
+}
+
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at FROM users
+SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step FROM users
 WHERE email = $1
 `
 
@@ -79,12 +141,16 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AuthVersion,
+		&i.TotpSecretEnc,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at FROM users
+SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step FROM users
 WHERE id = $1
 `
 
@@ -102,14 +168,50 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AuthVersion,
+		&i.TotpSecretEnc,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
+	)
+	return i, err
+}
+
+const getUserInOrganization = `-- name: GetUserInOrganization :one
+SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step FROM users
+WHERE id = $1 AND organization_id = $2
+`
+
+type GetUserInOrganizationParams struct {
+	ID             uuid.UUID `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+}
+
+func (q *Queries) GetUserInOrganization(ctx context.Context, arg GetUserInOrganizationParams) (User, error) {
+	row := q.db.QueryRow(ctx, getUserInOrganization, arg.ID, arg.OrganizationID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.Role,
+		&i.Status,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AuthVersion,
+		&i.TotpSecretEnc,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
 const listUsersByOrganization = `-- name: ListUsersByOrganization :many
-SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at FROM users
+SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step FROM users
 WHERE organization_id = $1
-ORDER BY name
+ORDER BY status, name
 `
 
 func (q *Queries) ListUsersByOrganization(ctx context.Context, organizationID uuid.UUID) ([]User, error) {
@@ -132,6 +234,10 @@ func (q *Queries) ListUsersByOrganization(ctx context.Context, organizationID uu
 			&i.LastLoginAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AuthVersion,
+			&i.TotpSecretEnc,
+			&i.TotpEnabledAt,
+			&i.TotpLastStep,
 		); err != nil {
 			return nil, err
 		}
@@ -141,4 +247,110 @@ func (q *Queries) ListUsersByOrganization(ctx context.Context, organizationID uu
 		return nil, err
 	}
 	return items, nil
+}
+
+const rehashUserPassword = `-- name: RehashUserPassword :exec
+UPDATE users SET password_hash = $2
+WHERE id = $1
+`
+
+type RehashUserPasswordParams struct {
+	ID           uuid.UUID `json:"id"`
+	PasswordHash *string   `json:"password_hash"`
+}
+
+// Same password, stronger hash settings: sessions stay valid.
+func (q *Queries) RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) error {
+	_, err := q.db.Exec(ctx, rehashUserPassword, arg.ID, arg.PasswordHash)
+	return err
+}
+
+const setUserPassword = `-- name: SetUserPassword :exec
+UPDATE users SET password_hash = $2, auth_version = auth_version + 1
+WHERE id = $1
+`
+
+type SetUserPasswordParams struct {
+	ID           uuid.UUID `json:"id"`
+	PasswordHash *string   `json:"password_hash"`
+}
+
+// Also ends every existing session for the user.
+func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error {
+	_, err := q.db.Exec(ctx, setUserPassword, arg.ID, arg.PasswordHash)
+	return err
+}
+
+const setUserStatus = `-- name: SetUserStatus :exec
+UPDATE users SET status = $2, auth_version = auth_version + 1
+WHERE id = $1
+`
+
+type SetUserStatusParams struct {
+	ID     uuid.UUID  `json:"id"`
+	Status UserStatus `json:"status"`
+}
+
+func (q *Queries) SetUserStatus(ctx context.Context, arg SetUserStatusParams) error {
+	_, err := q.db.Exec(ctx, setUserStatus, arg.ID, arg.Status)
+	return err
+}
+
+const touchUserLogin = `-- name: TouchUserLogin :exec
+UPDATE users SET last_login_at = now()
+WHERE id = $1
+`
+
+func (q *Queries) TouchUserLogin(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchUserLogin, id)
+	return err
+}
+
+const updateUserName = `-- name: UpdateUserName :exec
+UPDATE users SET name = $2
+WHERE id = $1
+`
+
+type UpdateUserNameParams struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+func (q *Queries) UpdateUserName(ctx context.Context, arg UpdateUserNameParams) error {
+	_, err := q.db.Exec(ctx, updateUserName, arg.ID, arg.Name)
+	return err
+}
+
+const updateUserProfile = `-- name: UpdateUserProfile :one
+UPDATE users SET name = $2, role = $3
+WHERE id = $1
+RETURNING id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step
+`
+
+type UpdateUserProfileParams struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Role UserRole  `json:"role"`
+}
+
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserProfile, arg.ID, arg.Name, arg.Role)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.Role,
+		&i.Status,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AuthVersion,
+		&i.TotpSecretEnc,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
+	)
+	return i, err
 }

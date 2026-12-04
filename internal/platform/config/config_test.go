@@ -8,6 +8,7 @@ import (
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/minochat")
+	t.Setenv("APP_SECRET_KEY", "dGVzdA==")
 	t.Setenv("APP_ENV", "")
 	t.Setenv("LOG_LEVEL", "")
 
@@ -30,6 +31,7 @@ func TestLoadValidation(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
 	t.Setenv("APP_ENV", "staging")
 	t.Setenv("LOG_LEVEL", "loud")
+	t.Setenv("EMBEDDED_WORKER", "maybe")
 
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() expected an error for invalid settings")

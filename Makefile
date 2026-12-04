@@ -76,6 +76,11 @@ migration: ## Create a migration: make migration name=add_tickets
 	f=db/migrations/$$(printf '%05d' $$((n+1)))_$(name).sql; \
 	printf -- '-- +goose Up\n\n-- +goose Down\n' > $$f; echo "created $$f"
 
+.PHONY: admin
+admin: .env ## Create an admin: make admin org="Company" name="Full Name" email=you@company.com
+	@test -n "$(org)" -a -n "$(name)" -a -n "$(email)" || (echo 'usage: make admin org="Company" name="Full Name" email=you@company.com' && exit 1)
+	go run ./cmd/app create-admin -org "$(org)" -name "$(name)" -email "$(email)"
+
 .PHONY: run
 run: .env ## Run the web server
 	go run ./cmd/app serve

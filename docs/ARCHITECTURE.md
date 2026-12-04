@@ -52,6 +52,30 @@ logic and queries, so it could be split into a separate service later.
 4. An agent replies from the inbox, and a job sends the reply to WhatsApp.
 5. The bot or the agent can turn the conversation into a ticket.
 
+### Code layout
+
+Business rules live in their area's package (`internal/auth`, `internal/user`,
+later `internal/conversation`, `internal/ticket`...). HTTP handlers for all
+areas live in `internal/server`, which turns requests into service calls and
+results into templ pages. Services never import `server` or `templates`.
+
+## Security (Phase 1)
+
+| Concern | How it's handled |
+|---|---|
+| Passwords | argon2id (19 MiB, 2 passes), at least 12 characters, upgraded on login if settings change |
+| Sessions | Stored in PostgreSQL; HttpOnly, SameSite=Lax, Secure in production; end after 12 h, 4 h idle, or when the browser closes; new token on login |
+| Ending sessions | Each user has an `auth_version`; changing the password, disabling the account or resetting 2FA bumps it, which ends every other session at once |
+| Two-step login | TOTP (authenticator apps), secrets encrypted with AES-256-GCM using `APP_SECRET_KEY`; each code works once; 10 single-use recovery codes, stored hashed |
+| Emailed links | 256-bit random tokens, stored as SHA-256 hashes; reset links last 1 hour, invitations 3 days; single use; a new link cancels older ones |
+| Guessing | Rate limits in Redis: 5 attempts per email and IP and 30 per IP per 15 minutes for login; 5 per 15 minutes for 2FA codes; 3 reset emails per address per hour |
+| Account discovery | Login and password reset give the same answer whether or not the email exists, and take the same time |
+| CSRF | Go's `http.CrossOriginProtection` rejects form posts from other sites |
+| Page security | Content Security Policy blocks inline scripts and styles; no framing; same-origin referrers |
+| Open redirects | The `next` parameter after login only accepts paths on this site |
+| Lock-out | Admins can't change their own role or disable themselves; the last active admin can't be demoted or disabled |
+| Audit | Logins (including failures), logouts, password and 2FA changes, and every user-management action are recorded with who, when, and IP address |
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -61,9 +85,9 @@ logic and queries, so it could be split into a separate service later.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0. Foundation | Layout, dev services, config, logging, migrations, job queue, health checks, CI, Docker image | **Done** |
-| 1. Auth and users | Login and logout, sessions, password reset, roles (admin, supervisor, agent), permissions, 2FA (TOTP), login rate limit, audit log, user management | Next |
-| 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | |
+| 0. Foundation | Layout, dev services, config, logging, migrations, job queue, health checks, CI, Docker image | Done |
+| 1. Auth and users | Login and logout, sessions, password reset, roles (admin, supervisor, agent), permissions, 2FA (TOTP), login rate limit, audit log, user management | **Done** |
+| 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | Next |
 | 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | |
 | 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | |
 | 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | |

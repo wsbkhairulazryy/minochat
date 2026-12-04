@@ -1,0 +1,87 @@
+package templates
+
+// FieldOpts describes one form input.
+type FieldOpts struct {
+	Name         string
+	Label        string
+	Type         string // defaults to "text"
+	Hint         string
+	Autocomplete string
+	Required     bool
+	Autofocus    bool
+	Inputmode    string
+	Pattern      string
+	MaxLength    int
+}
+
+// Field is a labelled input with its hint and error, linked for screen readers.
+templ Field(f Form, o FieldOpts) {
+	<div>
+		<label class="label" for={ o.Name }>{ o.Label }</label>
+		<input
+			class="input"
+			id={ o.Name }
+			name={ o.Name }
+			type={ inputType(o.Type) }
+			if o.Type != "password" {
+				value={ f.Value(o.Name) }
+			}
+			if o.Autocomplete != "" {
+				autocomplete={ o.Autocomplete }
+			}
+			if o.Inputmode != "" {
+				inputmode={ o.Inputmode }
+			}
+			if o.Pattern != "" {
+				pattern={ o.Pattern }
+			}
+			if o.MaxLength > 0 {
+				maxlength={ itoa(o.MaxLength) }
+			}
+			required?={ o.Required }
+			autofocus?={ o.Autofocus }
+			aria-invalid={ f.Invalid(o.Name) }
+			if f.Err(o.Name) != "" {
+				aria-describedby={ o.Name + "-error" }
+			} else if o.Hint != "" {
+				aria-describedby={ o.Name + "-hint" }
+			}
+		/>
+		if f.Err(o.Name) != "" {
+			<p class="error" id={ o.Name + "-error" }>{ f.Err(o.Name) }</p>
+		} else if o.Hint != "" {
+			<p class="hint" id={ o.Name + "-hint" }>{ o.Hint }</p>
+		}
+	</div>
+}
+
+// FormError shows a problem with the whole form.
+templ FormError(f Form) {
+	if f.Error != "" {
+		<div class="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-body-sm text-danger" role="alert">
+			{ f.Error }
+		</div>
+	}
+}
+
+// AuthLayout centres a single card, for pages before logging in.
+templ AuthLayout(title string) {
+	@Layout(title) {
+		<div class="flex min-h-screen flex-col">
+			<header class="mx-auto flex h-16 w-full max-w-[1200px] items-center px-6">
+				<a href="/login" class="text-label font-emphasis tracking-tight">MinoChat</a>
+			</header>
+			<main class="flex flex-1 items-start justify-center px-6 pb-24 pt-12 sm:pt-20">
+				<div class="w-full max-w-[420px]">
+					if msg := flashFrom(ctx); msg != "" {
+						<div class="mb-6 flex items-center gap-3 rounded-2xl border border-soft-mist bg-paper-white px-4 py-3" role="status">
+							<span class="h-2 w-2 shrink-0 rounded-full bg-royal-violet" aria-hidden="true"></span>
+							<p class="text-body-sm">{ msg }</p>
+						</div>
+					}
+					{ children... }
+				</div>
+			</main>
+		</div>
+	}
+}
