@@ -25,6 +25,7 @@ import (
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/cache"
@@ -34,6 +35,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/secretbox"
+	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/server"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
@@ -112,6 +114,8 @@ type app struct {
 	hub   *realtime.Redis
 	convs *conversation.Service
 	limit ratelimit.Limiter
+	integ *integration.Service
+	files *storage.S3
 }
 
 func (a *app) close() {
@@ -139,18 +143,25 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 		a.close()
 		return nil, fmt.Errorf("APP_SECRET_KEY: %w", err)
 	}
+	if a.files, err = storage.NewS3(ctx, cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3Bucket); err != nil {
+		a.close()
+		return nil, fmt.Errorf("file storage: %w", err)
+	}
+	a.integ = integration.NewService(pool, box)
+	a.hub = realtime.NewRedis(a.rdb, log)
+	a.convs = conversation.NewService(pool, conversation.Options{Hub: a.hub, Integrations: a.integ, Files: a.files})
+
 	mailer := mail.SMTP{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort,
 		Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
 		From: cfg.MailFrom, FromName: cfg.MailFromName,
 	}
-	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer, Queries: store.New(pool)}, work); err != nil {
+	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer, Queries: store.New(pool), Conversations: a.convs}, work); err != nil {
 		a.close()
 		return nil, fmt.Errorf("job client: %w", err)
 	}
+	a.convs.SetQueue(jobs.Queue{Client: a.jobs})
 	a.limit = ratelimit.NewRedis(a.rdb)
-	a.hub = realtime.NewRedis(a.rdb, log)
-	a.convs = conversation.NewService(pool, a.hub, nil)
 
 	var breach auth.BreachChecker
 	if cfg.BreachedPasswordCheck {
@@ -190,10 +201,14 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	srv := server.New(server.Deps{
 		Log:     log,
 		Version: version,
-		Options: server.Options{Styleguide: !cfg.IsProduction(), TrustProxyHeaders: cfg.TrustProxyHeaders},
+		Options: server.Options{
+			Styleguide: !cfg.IsProduction(), Simulator: !cfg.IsProduction(),
+			TrustProxyHeaders: cfg.TrustProxyHeaders,
+		},
 		Checks: []server.Check{
 			{Name: "PostgreSQL", Run: a.pool.Ping},
 			{Name: "Redis", Run: func(ctx context.Context) error { return a.rdb.Ping(ctx).Err() }},
+			{Name: "File storage", Run: a.files.Ping},
 		},
 		Sessions: server.NewSessionManager(a.pool, cfg.IsProduction()),
 		Queries:  store.New(a.pool),
@@ -202,6 +217,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Org:      a.org,
 
 		Conversations: a.convs,
+		Integrations:  a.integ,
+		Files:         a.files,
 		Hub:           a.hub,
 		Limiter:       a.limit,
 		BaseURL:       cfg.BaseURL,

@@ -266,14 +266,23 @@ func auditDetails(raw []byte) string {
 	if v, ok := meta["count"].(float64); ok {
 		parts = append(parts, fmt.Sprintf("%d devices", int(v)))
 	}
-	for _, field := range []string{"name", "role", "timezone", "hours"} {
+	if v, ok := meta["name"].(string); ok {
+		parts = append(parts, v)
+	}
+	if v, ok := meta["secrets_changed"].(string); ok {
+		parts = append(parts, "New "+v)
+	}
+	for _, field := range []string{"name", "role", "timezone", "hours", "welcome", "websites"} {
 		if ch, ok := meta[field].(map[string]any); ok {
 			from, _ := ch["from"].(string)
 			to, _ := ch["to"].(string)
 			if field == "role" {
 				from, to = auth.RoleLabel(store.UserRole(from)), auth.RoleLabel(store.UserRole(to))
 			}
-			label := map[string]string{"name": "Name", "role": "Role", "timezone": "Time zone", "hours": "Hours"}[field]
+			label := map[string]string{
+				"name": "Name", "role": "Role", "timezone": "Time zone", "hours": "Hours",
+				"welcome": "Chat welcome", "websites": "Chat websites",
+			}[field]
 			parts = append(parts, fmt.Sprintf("%s: %s → %s", label, from, to))
 		}
 	}

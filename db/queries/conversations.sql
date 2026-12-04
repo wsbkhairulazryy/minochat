@@ -6,9 +6,13 @@ JOIN contact_identities i ON i.contact_id = c.id
 WHERE i.organization_id = $1 AND i.channel = $2 AND i.external_id = $3;
 
 -- name: CreateContact :one
-INSERT INTO contacts (organization_id, name, email)
-VALUES ($1, $2, $3)
+INSERT INTO contacts (organization_id, name, email, phone)
+VALUES ($1, $2, $3, $4)
 RETURNING *;
+
+-- name: SetContactPhone :exec
+UPDATE contacts SET phone = $2
+WHERE id = $1 AND phone IS NULL;
 
 -- name: CreateContactIdentity :exec
 INSERT INTO contact_identities (organization_id, contact_id, channel, external_id)
@@ -48,14 +52,15 @@ ORDER BY created_at DESC
 LIMIT 1;
 
 -- name: CreateConversation :one
-INSERT INTO conversations (organization_id, contact_id, channel)
-VALUES ($1, $2, $3)
+INSERT INTO conversations (organization_id, contact_id, channel, integration_id)
+VALUES ($1, $2, $3, $4)
 RETURNING *;
 
 -- name: GetConversation :one
 SELECT c.*,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
+       coalesce(ct.phone, '')::text AS contact_phone,
        coalesce(u.name, '')::text   AS assignee_name
 FROM conversations c
 JOIN contacts ct ON ct.id = c.contact_id
@@ -93,9 +98,11 @@ ORDER BY created_at DESC
 LIMIT 50;
 
 -- name: RecordContactMessage :exec
+-- sent_at (the app's clock) starts WhatsApp's 24-hour reply window.
 UPDATE conversations
 SET last_message_at = now(), last_message_preview = $2,
-    waiting_since = coalesce(waiting_since, now())
+    waiting_since = coalesce(waiting_since, now()),
+    last_contact_message_at = sqlc.arg(sent_at)
 WHERE id = $1;
 
 -- name: RecordAgentMessage :exec
@@ -127,9 +134,44 @@ WHERE id = $1;
 -- ---- messages ---------------------------------------------------------------
 
 -- name: CreateMessage :one
-INSERT INTO messages (organization_id, conversation_id, sender, sender_user_id, body)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO messages (organization_id, conversation_id, sender, sender_user_id, body,
+                      external_id, delivery, media_kind, media_mime, media_filename,
+                      media_remote, template_name)
+VALUES ($1, $2, $3, $4, $5,
+        sqlc.narg(external_id), sqlc.narg(delivery), sqlc.arg(media_kind), sqlc.arg(media_mime),
+        sqlc.arg(media_filename), sqlc.arg(media_remote), sqlc.arg(template_name))
+ON CONFLICT (organization_id, external_id) WHERE external_id IS NOT NULL DO NOTHING
 RETURNING *;
+
+-- name: GetMessage :one
+SELECT * FROM messages
+WHERE id = $1 AND organization_id = $2;
+
+-- name: MarkMessageSent :exec
+UPDATE messages SET external_id = $2, delivery = 'sent', delivery_error = ''
+WHERE id = $1 AND (delivery IS NULL OR delivery IN ('pending', 'failed'));
+
+-- name: MarkMessageFailed :exec
+UPDATE messages SET delivery = 'failed', delivery_error = $2
+WHERE id = $1;
+
+-- name: MarkMessagePending :exec
+UPDATE messages SET delivery = 'pending', delivery_error = ''
+WHERE id = $1;
+
+-- name: UpdateDeliveryByExternalID :one
+-- Statuses can arrive out of order; never move backwards (read -> delivered).
+UPDATE messages SET delivery = sqlc.arg(delivery), delivery_error = sqlc.arg(delivery_error)
+WHERE organization_id = sqlc.arg(organization_id) AND external_id = sqlc.arg(external_id)
+  AND (delivery IS NULL
+       OR sqlc.arg(delivery)::delivery_status = 'failed'
+       OR array_position('{pending,sent,delivered,read}'::delivery_status[], delivery)
+          < array_position('{pending,sent,delivered,read}'::delivery_status[], sqlc.arg(delivery)::delivery_status))
+RETURNING conversation_id;
+
+-- name: SetMessageMedia :exec
+UPDATE messages SET media_key = $2, media_mime = $3, media_remote = ''
+WHERE id = $1;
 
 -- name: ListMessages :many
 -- The newest 200 messages, oldest first.
@@ -149,3 +191,10 @@ ORDER BY id;
 UPDATE organizations SET widget_welcome = $2, widget_allowed_origins = $3
 WHERE id = $1
 RETURNING *;
+
+-- name: GetContactIdentity :one
+-- How to reach a contact on a channel (the WhatsApp number, for example).
+SELECT external_id FROM contact_identities
+WHERE contact_id = $1 AND channel = $2
+ORDER BY created_at
+LIMIT 1;

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -113,7 +114,20 @@ func messageViews(r *http.Request, msgs []store.ListMessagesRow, contactName str
 				author = "You"
 			}
 		}
-		out[i] = templates.MessageView{ID: m.ID, Sender: string(m.Sender), Author: author, Body: m.Body, Time: shortTime(r, m.CreatedAt)}
+		v := templates.MessageView{
+			ID: m.ID, Sender: string(m.Sender), Author: author, Body: m.Body, Time: shortTime(r, m.CreatedAt),
+			Template: m.TemplateName, MediaKind: m.MediaKind, MediaName: m.MediaFilename,
+			ConvID: m.ConversationID.String(),
+		}
+		if m.Delivery.Valid && !forCustomer {
+			v.Delivery = string(m.Delivery.DeliveryStatus)
+			v.DeliveryError = m.DeliveryError
+			v.CanRetry = v.Delivery == "failed" && m.TemplateName == ""
+		}
+		if m.MediaKey != "" && !forCustomer {
+			v.MediaURL = "/media/" + strconv.FormatInt(m.ID, 10)
+		}
+		out[i] = v
 	}
 	return out
 }
@@ -147,6 +161,16 @@ func (s *Server) conversationView(r *http.Request, id uuid.UUID) (templates.Conv
 	}
 	if c.AssigneeID != nil {
 		v.AssigneeID = c.AssigneeID.String()
+	}
+	if c.Channel == store.ChannelTypeWhatsapp {
+		v.WhatsApp, v.Phone = true, c.ContactPhone
+		open, left := s.Conversations.ReplyWindow(c)
+		v.WindowOpen = open
+		if open {
+			v.WindowLeft = durationLabel(left)
+		} else if c.Status == store.ConversationStatusOpen {
+			s.loadTemplates(r, &v, id)
+		}
 	}
 	if v.CanAssignOthers {
 		users, err := s.Users.List(ctx, u.OrganizationID)
@@ -290,6 +314,10 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, conversation.ErrClosed):
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = w.Write([]byte("This conversation was closed. Reopen it to reply."))
+		return
+	case errors.Is(err, conversation.ErrWindowClosed):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte("WhatsApp's 24-hour window has closed. Reload the page to send a template."))
 		return
 	case err != nil:
 		s.Log.Error("reply failed", "err", err)
@@ -453,4 +481,110 @@ func (s *Server) handleContactUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.flash(ctx, "Contact saved.")
 	s.redirect(w, r, back)
+}
+
+// durationLabel is "23 h" or "45 min".
+func durationLabel(d time.Duration) string {
+	if d >= time.Hour {
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d min", max(1, int(d.Minutes())))
+}
+
+// handleComposer returns the reply area; /composer/templates opens the
+// template form even while free-form replies are allowed.
+func (s *Server) handleComposer(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	cv, err := s.conversationView(r, id)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/templates") && cv.WhatsApp && cv.WindowOpen {
+		cv.ChoseTemplates = true
+		s.loadTemplates(r, &cv, id)
+	}
+	s.render(w, r, http.StatusOK, templates.Composer(cv))
+}
+
+// loadTemplates fills in the template list, or why it couldn't be loaded.
+func (s *Server) loadTemplates(r *http.Request, v *templates.ConversationView, id uuid.UUID) {
+	ctx := r.Context()
+	list, err := s.Conversations.Templates(ctx, currentUser(ctx), id)
+	if err != nil {
+		v.TemplatesError = err.Error()
+		return
+	}
+	for _, t := range list {
+		v.Templates = append(v.Templates, templates.TemplateOption{Name: t.Name, Language: t.Language, Body: t.Body, Params: t.Params})
+	}
+}
+
+func (s *Server) handleTemplateFields(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.Conversations.Templates(ctx, currentUser(ctx), id)
+	loadErr := ""
+	if err != nil {
+		loadErr = err.Error()
+	}
+	opts := make([]templates.TemplateOption, len(list))
+	for i, t := range list {
+		opts[i] = templates.TemplateOption{Name: t.Name, Language: t.Language, Body: t.Body, Params: t.Params}
+	}
+	s.render(w, r, http.StatusOK, templates.TemplateFields(id.String(), opts, r.URL.Query().Get("template"), loadErr))
+}
+
+func (s *Server) handleSendTemplate(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	_ = r.ParseForm()
+	err := s.Conversations.SendTemplate(ctx, currentUser(ctx), id, r.PostFormValue("template"), r.PostForm["param"])
+	var fe *auth.FieldError
+	switch {
+	case errors.As(err, &fe):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(templateEscape(fe.Message)))
+		return
+	case errors.Is(err, conversation.ErrClosed):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte("This conversation was closed. Reopen it first."))
+		return
+	case err != nil:
+		s.Log.Error("send template failed", "err", err)
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte("The template wasn't sent: " + templateEscape(err.Error())))
+		return
+	}
+	w.Header().Set("HX-Trigger", "live:message")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRetryMessage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	msgID, _ := strconv.ParseInt(chi.URLParam(r, "msg"), 10, 64)
+	err := s.Conversations.RetryMessage(ctx, currentUser(ctx), id, msgID)
+	switch {
+	case errors.Is(err, conversation.ErrWindowClosed):
+		s.flash(ctx, "The 24-hour window has closed, so this can't be sent again. Send a template instead.")
+	case err != nil && !errors.Is(err, conversation.ErrNotFound):
+		s.serverError(w, r, err)
+		return
+	default:
+		s.flash(ctx, "Sending again.")
+	}
+	s.redirect(w, r, inboxURL(r, id))
 }

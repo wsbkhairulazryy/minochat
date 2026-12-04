@@ -1,0 +1,195 @@
+package templates
+
+// IntegrationRow is one connection in the list.
+type IntegrationRow struct {
+	ID          string
+	Kind        string // "WhatsApp"
+	Name        string
+	Detail      string // phone number
+	Status      string // active, error, disabled
+	LastError   string
+	LastChecked string
+}
+
+templ IntegrationsPage(rows []IntegrationRow, simulator bool) {
+	@AppLayout("Integrations", NavSettings) {
+		<p class="mb-4 text-body-sm"><a href="/settings" class="link">← Company settings</a></p>
+		@PageHeader("Integrations", "Connections to other services. Secrets are stored encrypted and never shown again in full.") {
+			<a href="/settings/integrations/whatsapp/new" class="btn btn-primary">Connect WhatsApp</a>
+		}
+		<div class="grid max-w-3xl gap-4">
+			for _, r := range rows {
+				<a href={ templ.SafeURL("/settings/integrations/" + r.ID) } class="card block p-5 hover:border-ink-charcoal/30">
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<div>
+							<p class="text-label font-emphasis">{ r.Name }</p>
+							<p class="text-body-sm text-stone-gray">{ r.Kind } · { r.Detail }</p>
+						</div>
+						@integrationStatus(r.Status)
+					</div>
+					if r.LastError != "" {
+						<p class="mt-2 text-body-sm text-danger">{ r.LastError }</p>
+					}
+					if r.LastChecked != "" {
+						<p class="mt-1 text-caption text-stone-gray">Last checked { r.LastChecked }</p>
+					}
+				</a>
+			}
+			if len(rows) == 0 {
+				<div class="card p-6">
+					<p class="font-emphasis">No WhatsApp number connected yet</p>
+					<p class="mt-1 text-body-sm text-stone-gray">Connect a number from your Meta app, so WhatsApp messages arrive in the inbox.</p>
+				</div>
+			}
+			<div class="card p-5 opacity-70">
+				<p class="text-label font-emphasis">Google Gemini</p>
+				<p class="text-body-sm text-stone-gray">The AI assistant connects here in Phase 4.</p>
+			</div>
+			if simulator {
+				<div class="rounded-2xl border border-dashed border-royal-violet/50 p-5">
+					<p class="font-emphasis">Testing without Meta?</p>
+					<p class="mt-1 text-body-sm text-stone-gray">
+						The WhatsApp simulator acts like Meta's API and a customer's phone, so you can try everything locally. Development only.
+					</p>
+					<a href="/dev/whatsapp" class="link mt-2 inline-block text-body-sm">Open the WhatsApp simulator</a>
+				</div>
+			}
+		</div>
+	}
+}
+
+templ integrationStatus(status string) {
+	switch status {
+		case "active":
+			<span class="status status-ok">Active</span>
+		case "error":
+			<span class="status status-down">Problem</span>
+		default:
+			<span class="badge">Turned off</span>
+	}
+}
+
+// WhatsAppFormView is the WhatsApp connection form.
+type WhatsAppFormView struct {
+	ID            string // empty when connecting a new number
+	Form          Form
+	TokenMask     string
+	SecretMask    string
+	WebhookURL    string
+	VerifyToken   string
+	Status        string
+	LastError     string
+	LastChecked   string
+	DisplayNumber string
+	VerifiedName  string
+}
+
+templ WhatsAppFormPage(v WhatsAppFormView) {
+	@AppLayout("WhatsApp connection", NavSettings) {
+		<p class="mb-4 text-body-sm"><a href="/settings/integrations" class="link">← Integrations</a></p>
+		if v.ID == "" {
+			@PageHeader("Connect WhatsApp", "Uses Meta's WhatsApp Business Cloud API. You'll need a Meta app with the WhatsApp product added.")
+		} else {
+			@PageHeader(v.Form.Value("name"), v.DisplayNumber) {
+				@integrationStatus(v.Status)
+			}
+		}
+		<div class="grid max-w-3xl gap-6">
+			if v.ID != "" {
+				@whatsAppConnection(v)
+			}
+			<form method="post" action={ templ.SafeURL(whatsAppFormAction(v.ID)) } class="card space-y-5 p-6" novalidate>
+				<h2 class="text-label font-emphasis">Details from Meta</h2>
+				<p class="text-body-sm text-stone-gray">
+					In your app at developers.facebook.com, open <span class="font-emphasis">WhatsApp → API Setup</span>{ " for the IDs and access token, and " }<span class="font-emphasis">App settings → Basic</span>{ " for the App secret." }
+				</p>
+				@FormError(v.Form)
+				@Field(v.Form, FieldOpts{Name: "name", Label: "Name", Required: true, MaxLength: 100, Hint: "For you, like \"Customer service number\"."})
+				@Field(v.Form, FieldOpts{Name: "phone_number_id", Label: "Phone number ID", Required: true, Inputmode: "numeric", Autocomplete: "off"})
+				@Field(v.Form, FieldOpts{Name: "waba_id", Label: "WhatsApp Business Account ID", Required: true, Inputmode: "numeric", Autocomplete: "off"})
+				@Field(v.Form, FieldOpts{Name: "access_token", Label: "Access token", Type: "password", Autocomplete: "off", Hint: secretHint(v.TokenMask, "Use a permanent token from a system user for real use; test tokens expire after 24 hours.")})
+				@Field(v.Form, FieldOpts{Name: "app_secret", Label: "App secret", Type: "password", Autocomplete: "off", Hint: secretHint(v.SecretMask, "Used to check that webhooks really come from Meta.")})
+				<details class="rounded-lg border border-soft-mist p-4">
+					<summary class="cursor-pointer text-body-sm font-emphasis">Advanced</summary>
+					<div class="mt-4 space-y-5">
+						@Field(v.Form, FieldOpts{Name: "api_version", Label: "Graph API version", Autocomplete: "off", Hint: "Like v23.0. Shown in your Meta app dashboard."})
+						@Field(v.Form, FieldOpts{Name: "api_base", Label: "API address", Autocomplete: "off", Hint: "Leave as https://graph.facebook.com unless you're using the simulator."})
+					</div>
+				</details>
+				<button type="submit" class="btn btn-primary">
+					if v.ID == "" {
+						Save and continue
+					} else {
+						Save changes
+					}
+				</button>
+			</form>
+		</div>
+	}
+}
+
+templ whatsAppConnection(v WhatsAppFormView) {
+	<section class="card space-y-5 p-6" aria-labelledby="hook-heading">
+		<div>
+			<h2 id="hook-heading" class="text-label font-emphasis">Connect Meta to MinoChat</h2>
+			<p class="mt-1 text-body-sm text-stone-gray">
+				In your Meta app, open <span class="font-emphasis">WhatsApp → Configuration → Webhook</span>, paste these two values, then subscribe to the <span class="font-emphasis">messages</span> field.
+			</p>
+		</div>
+		@copyField("webhook-url", "Callback URL", v.WebhookURL)
+		@copyField("verify-token", "Verify token", v.VerifyToken)
+		<div class="flex flex-wrap items-center gap-3 border-t border-soft-mist pt-5">
+			<form method="post" action={ templ.SafeURL("/settings/integrations/" + v.ID + "/test") }>
+				<button type="submit" class="btn btn-secondary">Test connection</button>
+			</form>
+			<form method="post" action={ templ.SafeURL("/settings/integrations/" + v.ID + toggleAction(v.Status)) }>
+				<button type="submit" class="btn btn-ghost border border-soft-mist">
+					if v.Status == "disabled" {
+						Turn on
+					} else {
+						Turn off
+					}
+				</button>
+			</form>
+			if v.VerifiedName != "" {
+				<span class="text-body-sm text-stone-gray">Connected as { v.VerifiedName }</span>
+			}
+		</div>
+		if v.LastError != "" {
+			<p class="text-body-sm text-danger" role="alert">{ v.LastError }</p>
+		} else if v.LastChecked != "" {
+			<p class="text-caption text-stone-gray">Last checked { v.LastChecked }</p>
+		}
+	</section>
+}
+
+templ copyField(id, label, value string) {
+	<div>
+		<div class="flex items-center justify-between">
+			<p class="label mb-0">{ label }</p>
+			<button type="button" class="btn btn-ghost h-8 border border-soft-mist text-caption" data-copy={ id }>Copy</button>
+		</div>
+		<pre class="mt-2 overflow-x-auto rounded-lg border border-soft-mist bg-warm-parchment p-3 font-mono text-caption"><code id={ id }>{ value }</code></pre>
+	</div>
+}
+
+func whatsAppFormAction(id string) string {
+	if id == "" {
+		return "/settings/integrations/whatsapp"
+	}
+	return "/settings/integrations/" + id
+}
+
+func toggleAction(status string) string {
+	if status == "disabled" {
+		return "/enable"
+	}
+	return "/disable"
+}
+
+func secretHint(mask, hint string) string {
+	if mask == "" {
+		return hint
+	}
+	return "Saved: " + mask + ". Leave empty to keep it. " + hint
+}

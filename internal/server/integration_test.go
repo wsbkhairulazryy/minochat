@@ -30,11 +30,14 @@ import (
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/integration"
+	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/database"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/secretbox"
+	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
@@ -129,6 +132,7 @@ type env struct {
 	auth   *auth.Service
 	clock  *clock
 	hub    *realtime.Memory
+	integ  *integration.Service
 }
 
 // newEnv creates a fresh database, migrates it and starts the server.
@@ -171,29 +175,54 @@ func newEnv(t *testing.T) *env {
 		Pool: pool, Box: box, Limiter: ratelimit.NewMemory(), Outbox: outbox, Breach: fakeBreaches{},
 		BaseURL: "http://minochat.test", Log: log, Now: clk.now,
 	})
+	// The server needs its own address (the WhatsApp simulator calls it),
+	// so start listening first and attach the handler afterwards.
+	ts := httptest.NewUnstartedServer(nil)
+	ts.Start()
+
 	hub := realtime.NewMemory()
+	integ := integration.NewService(pool, box)
+	files := storage.NewMemory()
+	convs := conversation.NewService(pool, conversation.Options{Hub: hub, Integrations: integ, Files: files, Now: clk.now})
+	jc, err := jobs.NewClient(pool, jobs.Deps{Log: log, Queries: store.New(pool), Conversations: convs, FastPoll: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	convs.SetQueue(jobs.Queue{Client: jc})
+	jobsCtx, stopJobs := context.WithCancel(ctx)
+	if err := jc.Start(jobsCtx); err != nil {
+		t.Fatal(err)
+	}
+
 	srv := New(Deps{
 		Log: log, Version: "test",
+		Options:  Options{Simulator: true, SimulatorDelay: 30 * time.Millisecond},
 		Sessions: NewSessionManager(pool, false),
 		Queries:  store.New(pool),
 		Auth:     authSvc,
 		Users:    user.NewService(pool, authSvc),
 		Org:      org.NewService(pool),
 
-		Conversations: conversation.NewService(pool, hub, clk.now),
+		Conversations: convs,
+		Integrations:  integ,
+		Files:         files,
 		Hub:           hub,
 		Limiter:       ratelimit.NewMemory(),
-		BaseURL:       "http://minochat.test",
+		BaseURL:       ts.URL,
 	})
-	ts := httptest.NewServer(srv.Routes())
+	ts.Config.Handler = srv.Routes()
 
 	t.Cleanup(func() {
 		ts.Close()
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = jc.Stop(stopCtx)
+		cancel()
+		stopJobs()
 		pool.Close()
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub}
+	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub, integ: integ}
 }
 
 // browser is an HTTP client with its own cookies.

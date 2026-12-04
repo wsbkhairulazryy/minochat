@@ -96,6 +96,136 @@ func (ns NullConversationStatus) Value() (driver.Value, error) {
 	return string(ns.ConversationStatus), nil
 }
 
+type DeliveryStatus string
+
+const (
+	DeliveryStatusPending   DeliveryStatus = "pending"
+	DeliveryStatusSent      DeliveryStatus = "sent"
+	DeliveryStatusDelivered DeliveryStatus = "delivered"
+	DeliveryStatusRead      DeliveryStatus = "read"
+	DeliveryStatusFailed    DeliveryStatus = "failed"
+)
+
+func (e *DeliveryStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = DeliveryStatus(s)
+	case string:
+		*e = DeliveryStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for DeliveryStatus: %T", src)
+	}
+	return nil
+}
+
+type NullDeliveryStatus struct {
+	DeliveryStatus DeliveryStatus `json:"delivery_status"`
+	Valid          bool           `json:"valid"` // Valid is true if DeliveryStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullDeliveryStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.DeliveryStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.DeliveryStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullDeliveryStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.DeliveryStatus), nil
+}
+
+type IntegrationKind string
+
+const (
+	IntegrationKindWhatsapp IntegrationKind = "whatsapp"
+	IntegrationKindGemini   IntegrationKind = "gemini"
+)
+
+func (e *IntegrationKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = IntegrationKind(s)
+	case string:
+		*e = IntegrationKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for IntegrationKind: %T", src)
+	}
+	return nil
+}
+
+type NullIntegrationKind struct {
+	IntegrationKind IntegrationKind `json:"integration_kind"`
+	Valid           bool            `json:"valid"` // Valid is true if IntegrationKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullIntegrationKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.IntegrationKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.IntegrationKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullIntegrationKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.IntegrationKind), nil
+}
+
+type IntegrationStatus string
+
+const (
+	IntegrationStatusActive   IntegrationStatus = "active"
+	IntegrationStatusDisabled IntegrationStatus = "disabled"
+	IntegrationStatusError    IntegrationStatus = "error"
+)
+
+func (e *IntegrationStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = IntegrationStatus(s)
+	case string:
+		*e = IntegrationStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for IntegrationStatus: %T", src)
+	}
+	return nil
+}
+
+type NullIntegrationStatus struct {
+	IntegrationStatus IntegrationStatus `json:"integration_status"`
+	Valid             bool              `json:"valid"` // Valid is true if IntegrationStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullIntegrationStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.IntegrationStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.IntegrationStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullIntegrationStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.IntegrationStatus), nil
+}
+
 type MessageSender string
 
 const (
@@ -300,29 +430,54 @@ type ContactIdentity struct {
 }
 
 type Conversation struct {
-	ID                 uuid.UUID          `json:"id"`
-	OrganizationID     uuid.UUID          `json:"organization_id"`
-	ContactID          uuid.UUID          `json:"contact_id"`
-	Channel            ChannelType        `json:"channel"`
-	Status             ConversationStatus `json:"status"`
-	AssigneeID         *uuid.UUID         `json:"assignee_id"`
-	WaitingSince       *time.Time         `json:"waiting_since"`
-	LastMessageAt      time.Time          `json:"last_message_at"`
-	LastMessagePreview string             `json:"last_message_preview"`
-	LastAutoReplyAt    *time.Time         `json:"last_auto_reply_at"`
-	ClosedAt           *time.Time         `json:"closed_at"`
-	CreatedAt          time.Time          `json:"created_at"`
-	UpdatedAt          time.Time          `json:"updated_at"`
+	ID                   uuid.UUID          `json:"id"`
+	OrganizationID       uuid.UUID          `json:"organization_id"`
+	ContactID            uuid.UUID          `json:"contact_id"`
+	Channel              ChannelType        `json:"channel"`
+	Status               ConversationStatus `json:"status"`
+	AssigneeID           *uuid.UUID         `json:"assignee_id"`
+	WaitingSince         *time.Time         `json:"waiting_since"`
+	LastMessageAt        time.Time          `json:"last_message_at"`
+	LastMessagePreview   string             `json:"last_message_preview"`
+	LastAutoReplyAt      *time.Time         `json:"last_auto_reply_at"`
+	ClosedAt             *time.Time         `json:"closed_at"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	IntegrationID        *uuid.UUID         `json:"integration_id"`
+	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
+}
+
+type Integration struct {
+	ID             uuid.UUID         `json:"id"`
+	OrganizationID uuid.UUID         `json:"organization_id"`
+	Kind           IntegrationKind   `json:"kind"`
+	Name           string            `json:"name"`
+	Config         []byte            `json:"config"`
+	SecretsEnc     []byte            `json:"secrets_enc"`
+	Status         IntegrationStatus `json:"status"`
+	LastCheckedAt  *time.Time        `json:"last_checked_at"`
+	LastError      string            `json:"last_error"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
 type Message struct {
-	ID             int64         `json:"id"`
-	OrganizationID uuid.UUID     `json:"organization_id"`
-	ConversationID uuid.UUID     `json:"conversation_id"`
-	Sender         MessageSender `json:"sender"`
-	SenderUserID   *uuid.UUID    `json:"sender_user_id"`
-	Body           string        `json:"body"`
-	CreatedAt      time.Time     `json:"created_at"`
+	ID             int64              `json:"id"`
+	OrganizationID uuid.UUID          `json:"organization_id"`
+	ConversationID uuid.UUID          `json:"conversation_id"`
+	Sender         MessageSender      `json:"sender"`
+	SenderUserID   *uuid.UUID         `json:"sender_user_id"`
+	Body           string             `json:"body"`
+	CreatedAt      time.Time          `json:"created_at"`
+	ExternalID     *string            `json:"external_id"`
+	Delivery       NullDeliveryStatus `json:"delivery"`
+	DeliveryError  string             `json:"delivery_error"`
+	MediaKind      string             `json:"media_kind"`
+	MediaMime      string             `json:"media_mime"`
+	MediaFilename  string             `json:"media_filename"`
+	MediaKey       string             `json:"media_key"`
+	MediaRemote    string             `json:"media_remote"`
+	TemplateName   string             `json:"template_name"`
 }
 
 type Organization struct {

@@ -16,8 +16,10 @@ import (
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
+	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
@@ -38,6 +40,12 @@ type Options struct {
 	Styleguide bool
 	// TrustProxyHeaders takes the client IP from X-Forwarded-For.
 	TrustProxyHeaders bool
+	// Simulator serves the WhatsApp simulator at /dev/whatsapp.
+	// Development only.
+	Simulator bool
+	// SimulatorDelay is how long the simulator waits before reporting
+	// delivered and read (tests make it short).
+	SimulatorDelay time.Duration
 }
 
 // Deps are everything the handlers use.
@@ -53,6 +61,8 @@ type Deps struct {
 	Org      *org.Service
 
 	Conversations *conversation.Service
+	Integrations  *integration.Service
+	Files         storage.Store
 	Hub           realtime.Hub
 	Limiter       ratelimit.Limiter
 	// BaseURL is this app's public address, used in the widget embed code.
@@ -62,11 +72,12 @@ type Deps struct {
 // Server serves the web app.
 type Server struct {
 	Deps
+	sim *simulator
 }
 
 // New creates a Server.
 func New(d Deps) *Server {
-	return &Server{Deps: d}
+	return &Server{Deps: d, sim: newSimulator(d.Options.SimulatorDelay)}
 }
 
 // Routes returns the app's HTTP handler.
@@ -95,6 +106,13 @@ func (s *Server) Routes() http.Handler {
 
 	if s.Sessions == nil {
 		return r // health checks and assets only (used in unit tests)
+	}
+
+	// WhatsApp webhooks from Meta: no login; checked by signature.
+	r.Get("/webhooks/whatsapp/{id}", s.handleWhatsAppVerify)
+	r.Post("/webhooks/whatsapp/{id}", s.handleWhatsAppWebhook)
+	if s.Options.Simulator {
+		s.mountSimulatorAPI(r)
 	}
 
 	// Website chat: no login; recognised by a visitor token.
@@ -145,6 +163,12 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/inbox/{id}/assign", s.handleAssign)
 			r.Post("/inbox/{id}/close", s.handleCloseConversation(true))
 			r.Post("/inbox/{id}/reopen", s.handleCloseConversation(false))
+			r.Get("/inbox/{id}/composer", s.handleComposer)
+			r.Get("/inbox/{id}/composer/templates", s.handleComposer)
+			r.Get("/inbox/{id}/template-fields", s.handleTemplateFields)
+			r.Post("/inbox/{id}/template", s.handleSendTemplate)
+			r.Post("/inbox/{id}/messages/{msg}/retry", s.handleRetryMessage)
+			r.Get("/media/{id}", s.handleMedia)
 
 			r.Get("/contacts", s.handleContacts)
 			r.Get("/contacts/{id}", s.handleContact)
@@ -172,6 +196,20 @@ func (s *Server) Routes() http.Handler {
 			r.With(s.require(auth.PermSettingsManage)).Get("/settings", s.handleSettingsForm)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings", s.handleSettings)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings/widget", s.handleWidgetSettings)
+			r.Group(func(r chi.Router) {
+				r.Use(s.require(auth.PermSettingsManage))
+				r.Get("/settings/integrations", s.handleIntegrations)
+				r.Get("/settings/integrations/whatsapp/new", s.handleWhatsAppNew)
+				r.Post("/settings/integrations/whatsapp", s.handleWhatsAppSave)
+				r.Get("/settings/integrations/{id}", s.handleWhatsAppEdit)
+				r.Post("/settings/integrations/{id}", s.handleWhatsAppSave)
+				r.Post("/settings/integrations/{id}/test", s.handleWhatsAppTest)
+				r.Post("/settings/integrations/{id}/enable", s.handleWhatsAppToggle(true))
+				r.Post("/settings/integrations/{id}/disable", s.handleWhatsAppToggle(false))
+				if s.Options.Simulator {
+					s.mountSimulatorUI(r)
+				}
+			})
 
 			r.With(s.require(auth.PermSystemView)).Get("/status", s.handleStatusPage)
 			r.With(s.require(auth.PermSystemView)).Get("/partials/status", s.handleStatus)

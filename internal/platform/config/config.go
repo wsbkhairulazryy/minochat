@@ -37,6 +37,12 @@ type Config struct {
 	// (Have I Been Pwned). Needs outbound access to api.pwnedpasswords.com.
 	BreachedPasswordCheck bool
 
+	// S3-compatible file storage for WhatsApp attachments.
+	S3Endpoint  string
+	S3AccessKey string
+	S3SecretKey string
+	S3Bucket    string
+
 	SMTPHost     string
 	SMTPPort     string
 	SMTPUsername string
@@ -57,6 +63,11 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		RedisURL:    get("REDIS_URL", "redis://localhost:6379/0"),
 		SecretKey:   os.Getenv("APP_SECRET_KEY"),
+
+		S3Endpoint:  get("S3_ENDPOINT", "http://localhost:8333"),
+		S3AccessKey: os.Getenv("S3_ACCESS_KEY"),
+		S3SecretKey: os.Getenv("S3_SECRET_KEY"),
+		S3Bucket:    get("S3_BUCKET", "minochat"),
 
 		SMTPHost:     get("SMTP_HOST", "localhost"),
 		SMTPPort:     get("SMTP_PORT", "1025"),

@@ -55,6 +55,16 @@ Serve that folder on another port (for example `python3 -m http.server 9000`)
 and open http://localhost:9000/test.html. Messages appear in the **Inbox** as
 they arrive, and replies appear in the chat window straight away.
 
+### Trying WhatsApp without a Meta account
+
+Open **Settings → Integrations → Open the WhatsApp simulator** (development
+only) and click **Connect the simulator**. The page then plays a customer's
+phone: what you type arrives in the inbox, and replies come back to the phone
+with delivered and read ticks. You can also send a photo, a PDF or a location.
+Numbers ending in 000 can't receive messages, to try failed deliveries.
+
+See [docs/WHATSAPP.md](docs/WHATSAPP.md) for connecting a real number.
+
 Run `make help` for every command.
 
 ## Dev services
@@ -88,6 +98,8 @@ internal/
   org/              company settings: name, time zone, business hours, widget
   conversation/     contacts, conversations, messages, assignment
   realtime/         live-update events (in memory, shared through Redis)
+  integration/      connections to other services; secrets encrypted
+  whatsapp/         Meta Graph API client and webhook format
   audit/            the audit log
   server/           router, sessions, middleware, HTTP handlers
   jobs/             background job workers
@@ -120,6 +132,9 @@ docs/               architecture and decisions
   change it: it encrypts two-step login secrets.
 - `BASE_URL` set to the public https address, so emailed links work.
 - Real SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`); Mailgun values are in `.env.example`.
+- `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` for attachments.
+- A public HTTPS `BASE_URL`, so Meta can reach the WhatsApp webhook.
+- Outbound HTTPS to `graph.facebook.com` for WhatsApp.
 - Outbound HTTPS to `api.pwnedpasswords.com` for the breached-password check (or `BREACHED_PASSWORD_CHECK=false`).
 - `TRUST_PROXY_HEADERS=true` only behind your own reverse proxy or load balancer.
 - `EMBEDDED_WORKER=false`, with `app worker` running separately.

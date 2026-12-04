@@ -22,6 +22,7 @@ type Querier interface {
 	CreateContact(ctx context.Context, arg CreateContactParams) (Contact, error)
 	CreateContactIdentity(ctx context.Context, arg CreateContactIdentityParams) error
 	CreateConversation(ctx context.Context, arg CreateConversationParams) (Conversation, error)
+	CreateIntegration(ctx context.Context, arg CreateIntegrationParams) (Integration, error)
 	// ---- messages ---------------------------------------------------------------
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
@@ -36,10 +37,17 @@ type Querier interface {
 	EnableUserTOTP(ctx context.Context, arg EnableUserTOTPParams) error
 	// ---- contacts ---------------------------------------------------------------
 	FindContactByIdentity(ctx context.Context, arg FindContactByIdentityParams) (Contact, error)
+	FindWhatsAppIntegrationsByPhoneID(ctx context.Context, dollar_1 string) ([]Integration, error)
 	GetContact(ctx context.Context, arg GetContactParams) (Contact, error)
+	// How to reach a contact on a channel (the WhatsApp number, for example).
+	GetContactIdentity(ctx context.Context, arg GetContactIdentityParams) (string, error)
 	GetConversation(ctx context.Context, arg GetConversationParams) (GetConversationRow, error)
+	GetIntegration(ctx context.Context, arg GetIntegrationParams) (Integration, error)
+	// For webhooks, which arrive without a logged-in user.
+	GetIntegrationByID(ctx context.Context, id uuid.UUID) (Integration, error)
 	// ---- conversations ----------------------------------------------------------
 	GetLatestConversationForContact(ctx context.Context, arg GetLatestConversationForContactParams) (Conversation, error)
+	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
 	// The user behind a live session, with their organization's settings.
@@ -55,15 +63,20 @@ type Querier interface {
 	ListContacts(ctx context.Context, arg ListContactsParams) ([]ListContactsRow, error)
 	// view is 'unassigned', 'mine' or 'all'. Customers waiting longest come first.
 	ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error)
+	ListIntegrations(ctx context.Context, organizationID uuid.UUID) ([]Integration, error)
 	ListLiveUserSessions(ctx context.Context, userID uuid.UUID) ([]UserSession, error)
 	// The newest 200 messages, oldest first.
 	ListMessages(ctx context.Context, conversationID uuid.UUID) ([]ListMessagesRow, error)
 	ListUsersByOrganization(ctx context.Context, organizationID uuid.UUID) ([]User, error)
+	MarkMessageFailed(ctx context.Context, arg MarkMessageFailedParams) error
+	MarkMessagePending(ctx context.Context, id int64) error
+	MarkMessageSent(ctx context.Context, arg MarkMessageSentParams) error
 	// An agent's reply ends the wait and assigns the conversation to them if nobody has it.
 	RecordAgentMessage(ctx context.Context, arg RecordAgentMessageParams) error
 	// Automatic replies don't replace the customer's words as the preview.
 	// sent_at comes from the app's clock, which also decides when to repeat it.
 	RecordAutoReply(ctx context.Context, arg RecordAutoReplyParams) error
+	// sent_at (the app's clock) starts WhatsApp's 24-hour reply window.
 	RecordContactMessage(ctx context.Context, arg RecordContactMessageParams) error
 	// Same password, stronger hash settings: sessions stay valid.
 	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) error
@@ -72,7 +85,10 @@ type Querier interface {
 	// Invalidates every unused link for a user.
 	RevokePasswordTokens(ctx context.Context, userID uuid.UUID) error
 	RevokeUserSession(ctx context.Context, arg RevokeUserSessionParams) (int64, error)
+	SetContactPhone(ctx context.Context, arg SetContactPhoneParams) error
 	SetConversationAssignee(ctx context.Context, arg SetConversationAssigneeParams) error
+	SetIntegrationStatus(ctx context.Context, arg SetIntegrationStatusParams) error
+	SetMessageMedia(ctx context.Context, arg SetMessageMediaParams) error
 	// Also ends every existing session for the user.
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	SetUserStatus(ctx context.Context, arg SetUserStatusParams) error
@@ -81,6 +97,9 @@ type Querier interface {
 	// Updates "last active" at most every 5 minutes, to keep writes low.
 	TouchUserSession(ctx context.Context, arg TouchUserSessionParams) error
 	UpdateContactDetails(ctx context.Context, arg UpdateContactDetailsParams) (Contact, error)
+	// Statuses can arrive out of order; never move backwards (read -> delivered).
+	UpdateDeliveryByExternalID(ctx context.Context, arg UpdateDeliveryByExternalIDParams) (uuid.UUID, error)
+	UpdateIntegration(ctx context.Context, arg UpdateIntegrationParams) (Integration, error)
 	UpdateOrganizationSettings(ctx context.Context, arg UpdateOrganizationSettingsParams) (Organization, error)
 	UpdateUserName(ctx context.Context, arg UpdateUserNameParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)

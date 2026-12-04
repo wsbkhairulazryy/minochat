@@ -49,8 +49,8 @@ func (q *Queries) CountInbox(ctx context.Context, arg CountInboxParams) (CountIn
 }
 
 const createContact = `-- name: CreateContact :one
-INSERT INTO contacts (organization_id, name, email)
-VALUES ($1, $2, $3)
+INSERT INTO contacts (organization_id, name, email, phone)
+VALUES ($1, $2, $3, $4)
 RETURNING id, organization_id, name, email, phone, created_at, updated_at, last_seen_at
 `
 
@@ -58,10 +58,16 @@ type CreateContactParams struct {
 	OrganizationID uuid.UUID `json:"organization_id"`
 	Name           string    `json:"name"`
 	Email          *string   `json:"email"`
+	Phone          *string   `json:"phone"`
 }
 
 func (q *Queries) CreateContact(ctx context.Context, arg CreateContactParams) (Contact, error) {
-	row := q.db.QueryRow(ctx, createContact, arg.OrganizationID, arg.Name, arg.Email)
+	row := q.db.QueryRow(ctx, createContact,
+		arg.OrganizationID,
+		arg.Name,
+		arg.Email,
+		arg.Phone,
+	)
 	var i Contact
 	err := row.Scan(
 		&i.ID,
@@ -99,19 +105,25 @@ func (q *Queries) CreateContactIdentity(ctx context.Context, arg CreateContactId
 }
 
 const createConversation = `-- name: CreateConversation :one
-INSERT INTO conversations (organization_id, contact_id, channel)
-VALUES ($1, $2, $3)
-RETURNING id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at
+INSERT INTO conversations (organization_id, contact_id, channel, integration_id)
+VALUES ($1, $2, $3, $4)
+RETURNING id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at
 `
 
 type CreateConversationParams struct {
 	OrganizationID uuid.UUID   `json:"organization_id"`
 	ContactID      uuid.UUID   `json:"contact_id"`
 	Channel        ChannelType `json:"channel"`
+	IntegrationID  *uuid.UUID  `json:"integration_id"`
 }
 
 func (q *Queries) CreateConversation(ctx context.Context, arg CreateConversationParams) (Conversation, error) {
-	row := q.db.QueryRow(ctx, createConversation, arg.OrganizationID, arg.ContactID, arg.Channel)
+	row := q.db.QueryRow(ctx, createConversation,
+		arg.OrganizationID,
+		arg.ContactID,
+		arg.Channel,
+		arg.IntegrationID,
+	)
 	var i Conversation
 	err := row.Scan(
 		&i.ID,
@@ -127,23 +139,37 @@ func (q *Queries) CreateConversation(ctx context.Context, arg CreateConversation
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IntegrationID,
+		&i.LastContactMessageAt,
 	)
 	return i, err
 }
 
 const createMessage = `-- name: CreateMessage :one
 
-INSERT INTO messages (organization_id, conversation_id, sender, sender_user_id, body)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, organization_id, conversation_id, sender, sender_user_id, body, created_at
+INSERT INTO messages (organization_id, conversation_id, sender, sender_user_id, body,
+                      external_id, delivery, media_kind, media_mime, media_filename,
+                      media_remote, template_name)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8, $9,
+        $10, $11, $12)
+ON CONFLICT (organization_id, external_id) WHERE external_id IS NOT NULL DO NOTHING
+RETURNING id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name
 `
 
 type CreateMessageParams struct {
-	OrganizationID uuid.UUID     `json:"organization_id"`
-	ConversationID uuid.UUID     `json:"conversation_id"`
-	Sender         MessageSender `json:"sender"`
-	SenderUserID   *uuid.UUID    `json:"sender_user_id"`
-	Body           string        `json:"body"`
+	OrganizationID uuid.UUID          `json:"organization_id"`
+	ConversationID uuid.UUID          `json:"conversation_id"`
+	Sender         MessageSender      `json:"sender"`
+	SenderUserID   *uuid.UUID         `json:"sender_user_id"`
+	Body           string             `json:"body"`
+	ExternalID     *string            `json:"external_id"`
+	Delivery       NullDeliveryStatus `json:"delivery"`
+	MediaKind      string             `json:"media_kind"`
+	MediaMime      string             `json:"media_mime"`
+	MediaFilename  string             `json:"media_filename"`
+	MediaRemote    string             `json:"media_remote"`
+	TemplateName   string             `json:"template_name"`
 }
 
 // ---- messages ---------------------------------------------------------------
@@ -154,6 +180,13 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) (M
 		arg.Sender,
 		arg.SenderUserID,
 		arg.Body,
+		arg.ExternalID,
+		arg.Delivery,
+		arg.MediaKind,
+		arg.MediaMime,
+		arg.MediaFilename,
+		arg.MediaRemote,
+		arg.TemplateName,
 	)
 	var i Message
 	err := row.Scan(
@@ -164,6 +197,15 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) (M
 		&i.SenderUserID,
 		&i.Body,
 		&i.CreatedAt,
+		&i.ExternalID,
+		&i.Delivery,
+		&i.DeliveryError,
+		&i.MediaKind,
+		&i.MediaMime,
+		&i.MediaFilename,
+		&i.MediaKey,
+		&i.MediaRemote,
+		&i.TemplateName,
 	)
 	return i, err
 }
@@ -224,10 +266,31 @@ func (q *Queries) GetContact(ctx context.Context, arg GetContactParams) (Contact
 	return i, err
 }
 
+const getContactIdentity = `-- name: GetContactIdentity :one
+SELECT external_id FROM contact_identities
+WHERE contact_id = $1 AND channel = $2
+ORDER BY created_at
+LIMIT 1
+`
+
+type GetContactIdentityParams struct {
+	ContactID uuid.UUID   `json:"contact_id"`
+	Channel   ChannelType `json:"channel"`
+}
+
+// How to reach a contact on a channel (the WhatsApp number, for example).
+func (q *Queries) GetContactIdentity(ctx context.Context, arg GetContactIdentityParams) (string, error) {
+	row := q.db.QueryRow(ctx, getContactIdentity, arg.ContactID, arg.Channel)
+	var external_id string
+	err := row.Scan(&external_id)
+	return external_id, err
+}
+
 const getConversation = `-- name: GetConversation :one
-SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at,
+SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
+       coalesce(ct.phone, '')::text AS contact_phone,
        coalesce(u.name, '')::text   AS assignee_name
 FROM conversations c
 JOIN contacts ct ON ct.id = c.contact_id
@@ -241,22 +304,25 @@ type GetConversationParams struct {
 }
 
 type GetConversationRow struct {
-	ID                 uuid.UUID          `json:"id"`
-	OrganizationID     uuid.UUID          `json:"organization_id"`
-	ContactID          uuid.UUID          `json:"contact_id"`
-	Channel            ChannelType        `json:"channel"`
-	Status             ConversationStatus `json:"status"`
-	AssigneeID         *uuid.UUID         `json:"assignee_id"`
-	WaitingSince       *time.Time         `json:"waiting_since"`
-	LastMessageAt      time.Time          `json:"last_message_at"`
-	LastMessagePreview string             `json:"last_message_preview"`
-	LastAutoReplyAt    *time.Time         `json:"last_auto_reply_at"`
-	ClosedAt           *time.Time         `json:"closed_at"`
-	CreatedAt          time.Time          `json:"created_at"`
-	UpdatedAt          time.Time          `json:"updated_at"`
-	ContactName        string             `json:"contact_name"`
-	ContactEmail       string             `json:"contact_email"`
-	AssigneeName       string             `json:"assignee_name"`
+	ID                   uuid.UUID          `json:"id"`
+	OrganizationID       uuid.UUID          `json:"organization_id"`
+	ContactID            uuid.UUID          `json:"contact_id"`
+	Channel              ChannelType        `json:"channel"`
+	Status               ConversationStatus `json:"status"`
+	AssigneeID           *uuid.UUID         `json:"assignee_id"`
+	WaitingSince         *time.Time         `json:"waiting_since"`
+	LastMessageAt        time.Time          `json:"last_message_at"`
+	LastMessagePreview   string             `json:"last_message_preview"`
+	LastAutoReplyAt      *time.Time         `json:"last_auto_reply_at"`
+	ClosedAt             *time.Time         `json:"closed_at"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	IntegrationID        *uuid.UUID         `json:"integration_id"`
+	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
+	ContactName          string             `json:"contact_name"`
+	ContactEmail         string             `json:"contact_email"`
+	ContactPhone         string             `json:"contact_phone"`
+	AssigneeName         string             `json:"assignee_name"`
 }
 
 func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams) (GetConversationRow, error) {
@@ -276,8 +342,11 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IntegrationID,
+		&i.LastContactMessageAt,
 		&i.ContactName,
 		&i.ContactEmail,
+		&i.ContactPhone,
 		&i.AssigneeName,
 	)
 	return i, err
@@ -285,7 +354,7 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 
 const getLatestConversationForContact = `-- name: GetLatestConversationForContact :one
 
-SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at FROM conversations
+SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at FROM conversations
 WHERE contact_id = $1 AND channel = $2
 ORDER BY created_at DESC
 LIMIT 1
@@ -314,12 +383,48 @@ func (q *Queries) GetLatestConversationForContact(ctx context.Context, arg GetLa
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IntegrationID,
+		&i.LastContactMessageAt,
+	)
+	return i, err
+}
+
+const getMessage = `-- name: GetMessage :one
+SELECT id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name FROM messages
+WHERE id = $1 AND organization_id = $2
+`
+
+type GetMessageParams struct {
+	ID             int64     `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+}
+
+func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (Message, error) {
+	row := q.db.QueryRow(ctx, getMessage, arg.ID, arg.OrganizationID)
+	var i Message
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.ConversationID,
+		&i.Sender,
+		&i.SenderUserID,
+		&i.Body,
+		&i.CreatedAt,
+		&i.ExternalID,
+		&i.Delivery,
+		&i.DeliveryError,
+		&i.MediaKind,
+		&i.MediaMime,
+		&i.MediaFilename,
+		&i.MediaKey,
+		&i.MediaRemote,
+		&i.TemplateName,
 	)
 	return i, err
 }
 
 const listContactConversations = `-- name: ListContactConversations :many
-SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at FROM conversations
+SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at FROM conversations
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT 50
@@ -348,6 +453,8 @@ func (q *Queries) ListContactConversations(ctx context.Context, contactID uuid.U
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IntegrationID,
+			&i.LastContactMessageAt,
 		); err != nil {
 			return nil, err
 		}
@@ -420,7 +527,7 @@ func (q *Queries) ListContacts(ctx context.Context, arg ListContactsParams) ([]L
 }
 
 const listConversations = `-- name: ListConversations :many
-SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at,
+SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
        coalesce(u.name, '')::text   AS assignee_name
@@ -444,22 +551,24 @@ type ListConversationsParams struct {
 }
 
 type ListConversationsRow struct {
-	ID                 uuid.UUID          `json:"id"`
-	OrganizationID     uuid.UUID          `json:"organization_id"`
-	ContactID          uuid.UUID          `json:"contact_id"`
-	Channel            ChannelType        `json:"channel"`
-	Status             ConversationStatus `json:"status"`
-	AssigneeID         *uuid.UUID         `json:"assignee_id"`
-	WaitingSince       *time.Time         `json:"waiting_since"`
-	LastMessageAt      time.Time          `json:"last_message_at"`
-	LastMessagePreview string             `json:"last_message_preview"`
-	LastAutoReplyAt    *time.Time         `json:"last_auto_reply_at"`
-	ClosedAt           *time.Time         `json:"closed_at"`
-	CreatedAt          time.Time          `json:"created_at"`
-	UpdatedAt          time.Time          `json:"updated_at"`
-	ContactName        string             `json:"contact_name"`
-	ContactEmail       string             `json:"contact_email"`
-	AssigneeName       string             `json:"assignee_name"`
+	ID                   uuid.UUID          `json:"id"`
+	OrganizationID       uuid.UUID          `json:"organization_id"`
+	ContactID            uuid.UUID          `json:"contact_id"`
+	Channel              ChannelType        `json:"channel"`
+	Status               ConversationStatus `json:"status"`
+	AssigneeID           *uuid.UUID         `json:"assignee_id"`
+	WaitingSince         *time.Time         `json:"waiting_since"`
+	LastMessageAt        time.Time          `json:"last_message_at"`
+	LastMessagePreview   string             `json:"last_message_preview"`
+	LastAutoReplyAt      *time.Time         `json:"last_auto_reply_at"`
+	ClosedAt             *time.Time         `json:"closed_at"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	IntegrationID        *uuid.UUID         `json:"integration_id"`
+	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
+	ContactName          string             `json:"contact_name"`
+	ContactEmail         string             `json:"contact_email"`
+	AssigneeName         string             `json:"assignee_name"`
 }
 
 // view is 'unassigned', 'mine' or 'all'. Customers waiting longest come first.
@@ -491,6 +600,8 @@ func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsPa
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IntegrationID,
+			&i.LastContactMessageAt,
 			&i.ContactName,
 			&i.ContactEmail,
 			&i.AssigneeName,
@@ -506,8 +617,8 @@ func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsPa
 }
 
 const listMessages = `-- name: ListMessages :many
-SELECT id, organization_id, conversation_id, sender, sender_user_id, body, created_at, sender_name FROM (
-    SELECT m.id, m.organization_id, m.conversation_id, m.sender, m.sender_user_id, m.body, m.created_at, coalesce(u.name, '')::text AS sender_name
+SELECT id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name, sender_name FROM (
+    SELECT m.id, m.organization_id, m.conversation_id, m.sender, m.sender_user_id, m.body, m.created_at, m.external_id, m.delivery, m.delivery_error, m.media_kind, m.media_mime, m.media_filename, m.media_key, m.media_remote, m.template_name, coalesce(u.name, '')::text AS sender_name
     FROM messages m
     LEFT JOIN users u ON u.id = m.sender_user_id
     WHERE m.conversation_id = $1
@@ -518,14 +629,23 @@ ORDER BY id
 `
 
 type ListMessagesRow struct {
-	ID             int64         `json:"id"`
-	OrganizationID uuid.UUID     `json:"organization_id"`
-	ConversationID uuid.UUID     `json:"conversation_id"`
-	Sender         MessageSender `json:"sender"`
-	SenderUserID   *uuid.UUID    `json:"sender_user_id"`
-	Body           string        `json:"body"`
-	CreatedAt      time.Time     `json:"created_at"`
-	SenderName     string        `json:"sender_name"`
+	ID             int64              `json:"id"`
+	OrganizationID uuid.UUID          `json:"organization_id"`
+	ConversationID uuid.UUID          `json:"conversation_id"`
+	Sender         MessageSender      `json:"sender"`
+	SenderUserID   *uuid.UUID         `json:"sender_user_id"`
+	Body           string             `json:"body"`
+	CreatedAt      time.Time          `json:"created_at"`
+	ExternalID     *string            `json:"external_id"`
+	Delivery       NullDeliveryStatus `json:"delivery"`
+	DeliveryError  string             `json:"delivery_error"`
+	MediaKind      string             `json:"media_kind"`
+	MediaMime      string             `json:"media_mime"`
+	MediaFilename  string             `json:"media_filename"`
+	MediaKey       string             `json:"media_key"`
+	MediaRemote    string             `json:"media_remote"`
+	TemplateName   string             `json:"template_name"`
+	SenderName     string             `json:"sender_name"`
 }
 
 // The newest 200 messages, oldest first.
@@ -546,6 +666,15 @@ func (q *Queries) ListMessages(ctx context.Context, conversationID uuid.UUID) ([
 			&i.SenderUserID,
 			&i.Body,
 			&i.CreatedAt,
+			&i.ExternalID,
+			&i.Delivery,
+			&i.DeliveryError,
+			&i.MediaKind,
+			&i.MediaMime,
+			&i.MediaFilename,
+			&i.MediaKey,
+			&i.MediaRemote,
+			&i.TemplateName,
 			&i.SenderName,
 		); err != nil {
 			return nil, err
@@ -556,6 +685,46 @@ func (q *Queries) ListMessages(ctx context.Context, conversationID uuid.UUID) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const markMessageFailed = `-- name: MarkMessageFailed :exec
+UPDATE messages SET delivery = 'failed', delivery_error = $2
+WHERE id = $1
+`
+
+type MarkMessageFailedParams struct {
+	ID            int64  `json:"id"`
+	DeliveryError string `json:"delivery_error"`
+}
+
+func (q *Queries) MarkMessageFailed(ctx context.Context, arg MarkMessageFailedParams) error {
+	_, err := q.db.Exec(ctx, markMessageFailed, arg.ID, arg.DeliveryError)
+	return err
+}
+
+const markMessagePending = `-- name: MarkMessagePending :exec
+UPDATE messages SET delivery = 'pending', delivery_error = ''
+WHERE id = $1
+`
+
+func (q *Queries) MarkMessagePending(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, markMessagePending, id)
+	return err
+}
+
+const markMessageSent = `-- name: MarkMessageSent :exec
+UPDATE messages SET external_id = $2, delivery = 'sent', delivery_error = ''
+WHERE id = $1 AND (delivery IS NULL OR delivery IN ('pending', 'failed'))
+`
+
+type MarkMessageSentParams struct {
+	ID         int64   `json:"id"`
+	ExternalID *string `json:"external_id"`
+}
+
+func (q *Queries) MarkMessageSent(ctx context.Context, arg MarkMessageSentParams) error {
+	_, err := q.db.Exec(ctx, markMessageSent, arg.ID, arg.ExternalID)
+	return err
 }
 
 const recordAgentMessage = `-- name: RecordAgentMessage :exec
@@ -598,17 +767,20 @@ func (q *Queries) RecordAutoReply(ctx context.Context, arg RecordAutoReplyParams
 const recordContactMessage = `-- name: RecordContactMessage :exec
 UPDATE conversations
 SET last_message_at = now(), last_message_preview = $2,
-    waiting_since = coalesce(waiting_since, now())
+    waiting_since = coalesce(waiting_since, now()),
+    last_contact_message_at = $3
 WHERE id = $1
 `
 
 type RecordContactMessageParams struct {
-	ID                 uuid.UUID `json:"id"`
-	LastMessagePreview string    `json:"last_message_preview"`
+	ID                 uuid.UUID  `json:"id"`
+	LastMessagePreview string     `json:"last_message_preview"`
+	SentAt             *time.Time `json:"sent_at"`
 }
 
+// sent_at (the app's clock) starts WhatsApp's 24-hour reply window.
 func (q *Queries) RecordContactMessage(ctx context.Context, arg RecordContactMessageParams) error {
-	_, err := q.db.Exec(ctx, recordContactMessage, arg.ID, arg.LastMessagePreview)
+	_, err := q.db.Exec(ctx, recordContactMessage, arg.ID, arg.LastMessagePreview, arg.SentAt)
 	return err
 }
 
@@ -619,6 +791,21 @@ WHERE id = $1
 
 func (q *Queries) ReopenConversation(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, reopenConversation, id)
+	return err
+}
+
+const setContactPhone = `-- name: SetContactPhone :exec
+UPDATE contacts SET phone = $2
+WHERE id = $1 AND phone IS NULL
+`
+
+type SetContactPhoneParams struct {
+	ID    uuid.UUID `json:"id"`
+	Phone *string   `json:"phone"`
+}
+
+func (q *Queries) SetContactPhone(ctx context.Context, arg SetContactPhoneParams) error {
+	_, err := q.db.Exec(ctx, setContactPhone, arg.ID, arg.Phone)
 	return err
 }
 
@@ -634,6 +821,22 @@ type SetConversationAssigneeParams struct {
 
 func (q *Queries) SetConversationAssignee(ctx context.Context, arg SetConversationAssigneeParams) error {
 	_, err := q.db.Exec(ctx, setConversationAssignee, arg.ID, arg.AssigneeID)
+	return err
+}
+
+const setMessageMedia = `-- name: SetMessageMedia :exec
+UPDATE messages SET media_key = $2, media_mime = $3, media_remote = ''
+WHERE id = $1
+`
+
+type SetMessageMediaParams struct {
+	ID        int64  `json:"id"`
+	MediaKey  string `json:"media_key"`
+	MediaMime string `json:"media_mime"`
+}
+
+func (q *Queries) SetMessageMedia(ctx context.Context, arg SetMessageMediaParams) error {
+	_, err := q.db.Exec(ctx, setMessageMedia, arg.ID, arg.MediaKey, arg.MediaMime)
 	return err
 }
 
@@ -679,6 +882,36 @@ func (q *Queries) UpdateContactDetails(ctx context.Context, arg UpdateContactDet
 		&i.LastSeenAt,
 	)
 	return i, err
+}
+
+const updateDeliveryByExternalID = `-- name: UpdateDeliveryByExternalID :one
+UPDATE messages SET delivery = $1, delivery_error = $2
+WHERE organization_id = $3 AND external_id = $4
+  AND (delivery IS NULL
+       OR $1::delivery_status = 'failed'
+       OR array_position('{pending,sent,delivered,read}'::delivery_status[], delivery)
+          < array_position('{pending,sent,delivered,read}'::delivery_status[], $1::delivery_status))
+RETURNING conversation_id
+`
+
+type UpdateDeliveryByExternalIDParams struct {
+	Delivery       NullDeliveryStatus `json:"delivery"`
+	DeliveryError  string             `json:"delivery_error"`
+	OrganizationID uuid.UUID          `json:"organization_id"`
+	ExternalID     *string            `json:"external_id"`
+}
+
+// Statuses can arrive out of order; never move backwards (read -> delivered).
+func (q *Queries) UpdateDeliveryByExternalID(ctx context.Context, arg UpdateDeliveryByExternalIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, updateDeliveryByExternalID,
+		arg.Delivery,
+		arg.DeliveryError,
+		arg.OrganizationID,
+		arg.ExternalID,
+	)
+	var conversation_id uuid.UUID
+	err := row.Scan(&conversation_id)
+	return conversation_id, err
 }
 
 const updateWidgetSettings = `-- name: UpdateWidgetSettings :one

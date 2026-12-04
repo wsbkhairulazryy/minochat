@@ -2,6 +2,17 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 3 (4 December 2026)
+
+| Topic | Decision |
+|---|---|
+| Where integration settings live | **In the database**, secrets encrypted with `APP_SECRET_KEY`; admins manage them in Settings → Integrations (owner agreed) |
+| What stays in the environment | `DATABASE_URL`, `REDIS_URL`, `APP_SECRET_KEY`, SMTP (Mailgun) and S3 settings |
+| Testing WhatsApp | Built-in simulator first (owner agreed); Meta's free test number when the Meta account is ready |
+| Graph API version | Setting per connection, default v23.0; check the current version in the Meta app dashboard |
+| Failed sends | Temporary problems retried for about 8 minutes; then marked failed with Meta's reason and a "Try again" button |
+| After 24 hours | Only approved templates, as WhatsApp requires |
+
 ## Phase 2 defaults (4 December 2026)
 
 Chosen while building Phase 2; change any of them by asking.

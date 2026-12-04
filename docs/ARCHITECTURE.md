@@ -125,6 +125,43 @@ customer's website                         MinoChat
 - Streams re-check the login every 25 seconds and never change the session, so
   a long-open stream can't undo a logout.
 
+## WhatsApp (Phase 3)
+
+```
+Meta Cloud API ──webhook──► /webhooks/whatsapp/<integration id>
+                              │ check X-Hub-Signature-256 (App secret)
+                              ▼
+                       River job "whatsapp_webhook"  ──► contacts / conversations / messages
+                                                     ──► River job "download_media" ──► S3
+agent reply ──► message (pending) + River job "send_whatsapp" ──► Graph API ──► wamid
+Meta status webhooks (sent, delivered, read, failed) ──► ticks in the thread
+```
+
+- **Settings in the database.** Each WhatsApp number is a row in `integrations`:
+  non-secret settings (phone number ID, business account ID, API version) in
+  `config`, and the access token, app secret and verify token encrypted in
+  `secrets_enc` with `APP_SECRET_KEY` (AES-256-GCM). Admins manage them under
+  Settings → Integrations; secrets are never shown again in full, and every
+  change is in the audit log. Only bootstrap settings stay in the environment
+  (database, Redis, `APP_SECRET_KEY`, SMTP, S3).
+- **Webhooks** are acknowledged at once and processed by a background job, so
+  Meta never times out and nothing is lost if the app restarts. Repeated
+  deliveries are ignored (unique WhatsApp message id).
+- **Sending** happens in a background job. Temporary errors (rate limits, Meta
+  outages) are retried with growing delays for about 8 minutes; permanent
+  ones (no WhatsApp, window closed) mark the message failed with Meta's reason
+  and a "Try again" button.
+- **24-hour window.** Free-form replies are allowed for 24 hours after the
+  customer's last message; after that the composer switches to approved
+  templates, which can also be sent any time.
+- **Attachments** (photos, documents, voice notes, videos, stickers) are copied
+  from Meta into S3 straight away, because Meta deletes them after a while.
+  Agents see them through `/media/<id>`, which checks the organization; only
+  images, audio and video are shown inline, everything else downloads.
+- **The simulator** (`/dev/whatsapp`, development only) stands in for Meta: a
+  fake Graph API plus a pretend customer phone that sends signed webhooks.
+  Switching to the real Meta number is a settings change.
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -136,9 +173,9 @@ customer's website                         MinoChat
 |---|---|---|
 | 0. Foundation | Layout, dev services, config, logging, migrations, job queue, health checks, CI, Docker image | Done |
 | 1. Auth and users | Login and logout, sessions, password reset, roles (admin, supervisor, agent), permissions, 2FA (TOTP), login rate limit, audit log, user management | Done |
-| 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | **Done** |
-| 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | Next |
-| 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | |
+| 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | Done |
+| 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | **Done** (with simulator; real Meta number pending) |
+| 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | Next |
 | 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | |
 | 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | |
 | 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | |

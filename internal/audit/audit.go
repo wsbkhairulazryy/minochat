@@ -33,6 +33,10 @@ const (
 	SessionRevoked       = "session.revoked"
 	SessionsRevoked      = "session.revoked_others"
 	SettingsUpdated      = "settings.updated"
+	IntegrationCreated   = "integration.created"
+	IntegrationUpdated   = "integration.updated"
+	IntegrationEnabled   = "integration.enabled"
+	IntegrationDisabled  = "integration.disabled"
 )
 
 // Labels are human-readable names for the actions.
@@ -58,6 +62,10 @@ var Labels = map[string]string{
 	SessionRevoked:       "Logged out a device",
 	SessionsRevoked:      "Logged out all other devices",
 	SettingsUpdated:      "Changed company settings",
+	IntegrationCreated:   "Connected an integration",
+	IntegrationUpdated:   "Changed an integration",
+	IntegrationEnabled:   "Turned on an integration",
+	IntegrationDisabled:  "Turned off an integration",
 }
 
 // Entry is one audit record.

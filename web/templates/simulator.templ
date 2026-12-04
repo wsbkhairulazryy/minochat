@@ -1,0 +1,120 @@
+package templates
+
+// SimMessage is one message on the pretend phone.
+type SimMessage struct {
+	FromUs bool
+	Text   string
+	Status string
+	Time   string
+}
+
+// SimulatorView is the WhatsApp simulator page.
+type SimulatorView struct {
+	Connected      bool
+	IntegrationURL string
+	Number         string
+	Name           string
+	Messages       []SimMessage
+}
+
+templ SimulatorPage(v SimulatorView) {
+	@AppLayout("WhatsApp simulator", NavSettings) {
+		@PageHeader("WhatsApp simulator", "Development only. This page plays the customer's phone, and MinoChat talks to a pretend Meta API, so you can try WhatsApp without a Meta account.")
+		<div class="grid gap-8 lg:grid-cols-[1fr_380px]">
+			<div class="space-y-6">
+				<section class="card p-6">
+					<h2 class="text-label font-emphasis">1. Connect</h2>
+					if v.Connected {
+						<p class="mt-2 status status-ok">Connected</p>
+						<p class="mt-2 text-body-sm text-stone-gray">
+							The simulator is set up as a WhatsApp connection. <a class="link" href={ templ.SafeURL(v.IntegrationURL) }>View it in Integrations</a>.
+						</p>
+					} else {
+						<p class="mt-2 text-body-sm text-stone-gray">Creates a WhatsApp connection that points at the simulator instead of Meta.</p>
+					}
+					<form method="post" action="/dev/whatsapp/connect" class="mt-4">
+						<button type="submit" class={ "btn", templ.KV("btn-primary", !v.Connected), templ.KV("btn-secondary", v.Connected) }>
+							if v.Connected {
+								Reconnect (new keys)
+							} else {
+								Connect the simulator
+							}
+						</button>
+					</form>
+				</section>
+				<section class="card p-6">
+					<h2 class="text-label font-emphasis">2. Be the customer</h2>
+					<form method="get" action="/dev/whatsapp" class="mt-4 grid gap-4 sm:grid-cols-2">
+						<div>
+							<label class="label" for="sim-name">Customer name</label>
+							<input class="input" id="sim-name" name="name" value={ v.Name }/>
+						</div>
+						<div>
+							<label class="label" for="sim-number">WhatsApp number</label>
+							<input class="input" id="sim-number" name="number" value={ v.Number } inputmode="numeric"/>
+						</div>
+						<p class="hint sm:col-span-2">Numbers ending in 000 can't receive messages, to try failed deliveries.</p>
+						<div><button type="submit" class="btn btn-secondary">Switch customer</button></div>
+					</form>
+				</section>
+				<section class="card p-6">
+					<h2 class="text-label font-emphasis">3. Reply from the inbox</h2>
+					<p class="mt-2 text-body-sm text-stone-gray">
+						Open the <a class="link" href="/inbox">inbox</a> in another tab. Replies show up on the phone, then turn delivered (✓✓) and read.
+					</p>
+				</section>
+			</div>
+			<div class="overflow-hidden rounded-[2rem] border-8 border-ink-charcoal bg-[#efe7dd]">
+				<div class="bg-deep-lagoon px-4 py-3 text-paper-white">
+					<p class="font-emphasis">Mino.AI</p>
+					<p class="text-caption text-paper-white/70">{ v.Name } · +{ v.Number }</p>
+				</div>
+				<div
+					id="sim-chat"
+					class="h-[460px] overflow-y-auto px-3 py-4"
+					data-scroll-bottom
+					hx-get={ "/dev/whatsapp/phone?number=" + v.Number }
+					hx-trigger="every 1s"
+					hx-swap="innerHTML"
+				>
+					@SimPhoneMessages(v.Messages)
+				</div>
+				<form class="border-t border-ink-charcoal/10 bg-paper-white p-3" hx-post="/dev/whatsapp/send" hx-target="#sim-chat" hx-swap="innerHTML" data-reset-on-success>
+					<input type="hidden" name="number" value={ v.Number }/>
+					<input type="hidden" name="name" value={ v.Name }/>
+					<div class="flex gap-2">
+						<label for="sim-text" class="sr-only">Message</label>
+						<input id="sim-text" name="text" class="input flex-1" placeholder="Type as the customer…" autocomplete="off"/>
+						<button type="submit" name="kind" value="text" class="btn btn-primary">Send</button>
+					</div>
+					<div class="mt-2 flex flex-wrap gap-2">
+						<button type="submit" name="kind" value="image" class="btn btn-ghost h-8 border border-soft-mist text-caption">Send a photo</button>
+						<button type="submit" name="kind" value="document" class="btn btn-ghost h-8 border border-soft-mist text-caption">Send a PDF</button>
+						<button type="submit" name="kind" value="location" class="btn btn-ghost h-8 border border-soft-mist text-caption">Share location</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	}
+}
+
+templ SimPhoneMessages(msgs []SimMessage) {
+	<ol class="flex flex-col gap-2">
+		for _, m := range msgs {
+			if m.FromUs {
+				<li class="mr-auto max-w-[85%] rounded-lg bg-paper-white px-3 py-2 text-body-sm">
+					<p class="whitespace-pre-line">{ m.Text }</p>
+					<p class="mt-1 text-right text-caption text-stone-gray">{ m.Time } · { m.Status }</p>
+				</li>
+			} else {
+				<li class="ml-auto max-w-[85%] rounded-lg bg-[#d9fdd3] px-3 py-2 text-body-sm">
+					<p class="whitespace-pre-line">{ m.Text }</p>
+					<p class="mt-1 text-right text-caption text-stone-gray">{ m.Time }</p>
+				</li>
+			}
+		}
+		if len(msgs) == 0 {
+			<li class="py-10 text-center text-caption text-stone-gray">No messages yet. Type below as the customer.</li>
+		}
+	</ol>
+}

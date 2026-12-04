@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,9 +17,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
+	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
+	"github.com/wsbkhairulazryy/minochat/internal/whatsapp"
 )
 
 // Limits.
@@ -31,25 +35,57 @@ const (
 
 // Errors returned to handlers.
 var (
-	ErrNotFound  = errors.New("conversation: not found")
-	ErrClosed    = errors.New("conversation: closed")
-	ErrForbidden = errors.New("conversation: not allowed")
+	ErrNotFound     = errors.New("conversation: not found")
+	ErrClosed       = errors.New("conversation: closed")
+	ErrForbidden    = errors.New("conversation: not allowed")
+	ErrWindowClosed = errors.New("conversation: WhatsApp's 24-hour reply window has closed")
 )
+
+// Queue runs work in the background (River jobs), as part of the caller's
+// database transaction where one is given.
+type Queue interface {
+	SendWhatsApp(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, messageID int64, tmpl *whatsapp.TemplateSend) error
+	DownloadMedia(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, messageID int64) error
+	ProcessWhatsAppWebhook(ctx context.Context, integrationID uuid.UUID, payload []byte) error
+}
 
 // Service implements the rules.
 type Service struct {
-	pool *pgxpool.Pool
-	hub  realtime.Hub
-	now  func() time.Time
+	pool         *pgxpool.Pool
+	hub          realtime.Hub
+	now          func() time.Time
+	queue        Queue
+	integrations *integration.Service
+	files        storage.Store
+	httpClient   *http.Client
+	templates    templateCache
 }
 
-// NewService creates a Service. now may be nil.
-func NewService(pool *pgxpool.Pool, hub realtime.Hub, now func() time.Time) *Service {
-	if now == nil {
-		now = time.Now
-	}
-	return &Service{pool: pool, hub: hub, now: now}
+// Options are the Service's collaborators. Queue, Integrations and Files
+// are needed for WhatsApp; Now and HTTPClient are for tests.
+type Options struct {
+	Hub          realtime.Hub
+	Queue        Queue
+	Integrations *integration.Service
+	Files        storage.Store
+	Now          func() time.Time
+	HTTPClient   *http.Client
 }
+
+// NewService creates a Service.
+func NewService(pool *pgxpool.Pool, o Options) *Service {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Service{
+		pool: pool, hub: o.Hub, now: o.Now, queue: o.Queue,
+		integrations: o.Integrations, files: o.Files, httpClient: o.HTTPClient,
+		templates: templateCache{entries: map[uuid.UUID]cachedTemplates{}},
+	}
+}
+
+// SetQueue connects the background queue, which is created after the Service.
+func (s *Service) SetQueue(q Queue) { s.queue = q }
 
 // ---- helpers -----------------------------------------------------------------
 
@@ -154,42 +190,72 @@ func (s *Service) ReceiveWebchat(ctx context.Context, o store.Organization, toke
 			return store.Contact{}, &auth.FieldError{Field: "email", Message: msg}
 		}
 	}
+	r, err := s.Receive(ctx, o, Inbound{
+		Channel: store.ChannelTypeWebchat, Identity: VisitorID(token),
+		Name: name, Email: email, Body: body,
+	})
+	return r.Contact, err
+}
 
-	var contact store.Contact
+// Inbound is a message from a customer on any channel.
+type Inbound struct {
+	Channel       store.ChannelType
+	IntegrationID *uuid.UUID
+	Identity      string // visitor token hash, or WhatsApp number
+	Name          string
+	Email         string
+	Phone         string
+	Body          string
+	ExternalID    string // the channel's message id, to ignore repeats
+	MediaKind     string
+	MediaMime     string
+	MediaFilename string
+	MediaRemote   string // the channel's media id, downloaded in the background
+}
+
+// Received says what Receive stored.
+type Received struct {
+	Contact        store.Contact
+	ConversationID uuid.UUID
+	Duplicate      bool // the channel sent this message before
+}
+
+// Receive stores a customer's message: it finds or creates the contact and
+// the open conversation, records the message, and sends the away message
+// outside business hours.
+func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound) (Received, error) {
+	var res Received
 	var conv store.Conversation
 	newConversation := false
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		var err error
-		contact, err = q.FindContactByIdentity(ctx, store.FindContactByIdentityParams{
-			OrganizationID: o.ID, Channel: store.ChannelTypeWebchat, ExternalID: VisitorID(token),
+		contact, err := q.FindContactByIdentity(ctx, store.FindContactByIdentityParams{
+			OrganizationID: o.ID, Channel: in.Channel, ExternalID: in.Identity,
 		})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			var emailPtr *string
-			if email != "" {
-				emailPtr = &email
-			}
-			if contact, err = q.CreateContact(ctx, store.CreateContactParams{OrganizationID: o.ID, Name: name, Email: emailPtr}); err != nil {
+			if contact, err = q.CreateContact(ctx, store.CreateContactParams{
+				OrganizationID: o.ID, Name: in.Name, Email: optional(in.Email), Phone: optional(in.Phone),
+			}); err != nil {
 				return err
 			}
 			if err := q.CreateContactIdentity(ctx, store.CreateContactIdentityParams{
-				OrganizationID: o.ID, ContactID: contact.ID, Channel: store.ChannelTypeWebchat, ExternalID: VisitorID(token),
+				OrganizationID: o.ID, ContactID: contact.ID, Channel: in.Channel, ExternalID: in.Identity,
 			}); err != nil {
 				return err
 			}
 		case err != nil:
 			return err
 		default:
-			// Fill in details the visitor gives later, without overwriting an
-			// agent's corrections.
-			if (contact.Name == "" && name != "") || (contact.Email == nil && email != "") {
+			// Fill in details given later, without overwriting an agent's corrections.
+			if (contact.Name == "" && in.Name != "") || (contact.Email == nil && in.Email != "") {
 				newName, newEmail := contact.Name, contact.Email
 				if newName == "" {
-					newName = name
+					newName = in.Name
 				}
-				if newEmail == nil && email != "" {
-					newEmail = &email
+				if newEmail == nil {
+					newEmail = optional(in.Email)
 				}
 				if contact, err = q.UpdateContactDetails(ctx, store.UpdateContactDetailsParams{
 					ID: contact.ID, OrganizationID: o.ID, Name: newName, Email: newEmail,
@@ -197,56 +263,126 @@ func (s *Service) ReceiveWebchat(ctx context.Context, o store.Organization, toke
 					return err
 				}
 			}
+			if in.Phone != "" && contact.Phone == nil {
+				if err := q.SetContactPhone(ctx, store.SetContactPhoneParams{ID: contact.ID, Phone: &in.Phone}); err != nil {
+					return err
+				}
+			}
 			if err := q.TouchContact(ctx, contact.ID); err != nil {
 				return err
 			}
 		}
+		res.Contact = contact
 
-		conv, err = q.GetLatestConversationForContact(ctx, store.GetLatestConversationForContactParams{ContactID: contact.ID, Channel: store.ChannelTypeWebchat})
+		conv, err = q.GetLatestConversationForContact(ctx, store.GetLatestConversationForContactParams{ContactID: contact.ID, Channel: in.Channel})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && conv.Status == store.ConversationStatusClosed) {
 			newConversation = true
 			conv, err = q.CreateConversation(ctx, store.CreateConversationParams{
-				OrganizationID: o.ID, ContactID: contact.ID, Channel: store.ChannelTypeWebchat,
+				OrganizationID: o.ID, ContactID: contact.ID, Channel: in.Channel, IntegrationID: in.IntegrationID,
 			})
 		}
 		if err != nil {
 			return err
 		}
+		res.ConversationID = conv.ID
 
-		if _, err := q.CreateMessage(ctx, store.CreateMessageParams{
-			OrganizationID: o.ID, ConversationID: conv.ID, Sender: store.MessageSenderContact, Body: body,
+		msg, err := q.CreateMessage(ctx, store.CreateMessageParams{
+			OrganizationID: o.ID, ConversationID: conv.ID, Sender: store.MessageSenderContact, Body: in.Body,
+			ExternalID: optional(in.ExternalID), MediaKind: in.MediaKind, MediaMime: in.MediaMime,
+			MediaFilename: in.MediaFilename, MediaRemote: in.MediaRemote,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			res.Duplicate = true // a webhook retry; roll back so nothing changes
+			return errDuplicate
+		}
+		if err != nil {
+			return err
+		}
+		if in.MediaRemote != "" {
+			if err := s.queue.DownloadMedia(ctx, tx, o.ID, msg.ID); err != nil {
+				return err
+			}
+		}
+		now := s.now()
+		if err := q.RecordContactMessage(ctx, store.RecordContactMessageParams{
+			ID: conv.ID, LastMessagePreview: previewOf(in.Body, in.MediaKind), SentAt: &now,
 		}); err != nil {
 			return err
 		}
-		if err := q.RecordContactMessage(ctx, store.RecordContactMessageParams{ID: conv.ID, LastMessagePreview: preview(body)}); err != nil {
-			return err
-		}
 
-		now := s.now()
 		if !org.IsOpen(o, now) && (conv.LastAutoReplyAt == nil || now.Sub(*conv.LastAutoReplyAt) > autoReplyGap) {
-			away := org.AwayMessage(o)
-			if _, err := q.CreateMessage(ctx, store.CreateMessageParams{
-				OrganizationID: o.ID, ConversationID: conv.ID, Sender: store.MessageSenderSystem, Body: away,
-			}); err != nil {
-				return err
-			}
-			if err := q.RecordAutoReply(ctx, store.RecordAutoReplyParams{ID: conv.ID, SentAt: &now}); err != nil {
+			if err := s.sendAway(ctx, tx, o, conv, now); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if errors.Is(err, errDuplicate) {
+		return res, nil
+	}
 	if err != nil {
-		return contact, err
+		return res, err
 	}
 
-	topics := []string{realtime.OrgTopic(o.ID.String()), realtime.ConvTopic(conv.ID.String()), realtime.ContactTopic(contact.ID.String())}
+	topics := []string{realtime.OrgTopic(o.ID.String()), realtime.ConvTopic(conv.ID.String()), realtime.ContactTopic(res.Contact.ID.String())}
 	s.hub.Publish(ctx, realtime.EventMessage, topics...)
 	s.hub.Publish(ctx, realtime.EventInbox, realtime.OrgTopic(o.ID.String()))
 	if newConversation {
 		s.hub.Publish(ctx, realtime.EventConversation, realtime.OrgTopic(o.ID.String()))
 	}
-	return contact, nil
+	return res, nil
+}
+
+var errDuplicate = errors.New("duplicate message")
+
+// sendAway stores the out-of-hours reply and, on WhatsApp, queues it to send.
+func (s *Service) sendAway(ctx context.Context, tx pgx.Tx, o store.Organization, conv store.Conversation, now time.Time) error {
+	q := store.New(tx)
+	away := org.AwayMessage(o)
+	params := store.CreateMessageParams{
+		OrganizationID: o.ID, ConversationID: conv.ID, Sender: store.MessageSenderSystem, Body: away,
+	}
+	if conv.Channel == store.ChannelTypeWhatsapp {
+		params.Delivery = store.NullDeliveryStatus{DeliveryStatus: store.DeliveryStatusPending, Valid: true}
+	}
+	msg, err := q.CreateMessage(ctx, params)
+	if err != nil {
+		return err
+	}
+	if err := q.RecordAutoReply(ctx, store.RecordAutoReplyParams{ID: conv.ID, SentAt: &now}); err != nil {
+		return err
+	}
+	if conv.Channel == store.ChannelTypeWhatsapp {
+		return s.queue.SendWhatsApp(ctx, tx, o.ID, msg.ID, nil)
+	}
+	return nil
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// previewOf describes a message in the inbox list.
+func previewOf(body, mediaKind string) string {
+	if body != "" {
+		return preview(body)
+	}
+	switch mediaKind {
+	case "image":
+		return "📷 Photo"
+	case "video":
+		return "🎬 Video"
+	case "audio":
+		return "🎤 Voice message"
+	case "document":
+		return "📄 Document"
+	case "sticker":
+		return "Sticker"
+	}
+	return ""
 }
 
 // ---- the agent's side ----------------------------------------------------------
@@ -274,13 +410,29 @@ func (s *Service) Reply(ctx context.Context, agent store.User, id uuid.UUID, bod
 	if c.Status == store.ConversationStatusClosed {
 		return ErrClosed
 	}
+	whatsApp := c.Channel == store.ChannelTypeWhatsapp
+	if whatsApp {
+		if open, _ := s.ReplyWindow(c); !open {
+			return ErrWindowClosed
+		}
+	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if _, err := q.CreateMessage(ctx, store.CreateMessageParams{
+		params := store.CreateMessageParams{
 			OrganizationID: agent.OrganizationID, ConversationID: id, Sender: store.MessageSenderAgent,
 			SenderUserID: &agent.ID, Body: body,
-		}); err != nil {
+		}
+		if whatsApp {
+			params.Delivery = store.NullDeliveryStatus{DeliveryStatus: store.DeliveryStatusPending, Valid: true}
+		}
+		msg, err := q.CreateMessage(ctx, params)
+		if err != nil {
 			return err
+		}
+		if whatsApp {
+			if err := s.queue.SendWhatsApp(ctx, tx, agent.OrganizationID, msg.ID, nil); err != nil {
+				return err
+			}
 		}
 		return q.RecordAgentMessage(ctx, store.RecordAgentMessageParams{ID: id, LastMessagePreview: preview(body), UserID: agent.ID})
 	})

@@ -328,6 +328,7 @@ func TestWidgetSecurity(t *testing.T) {
 	}
 	expect(t, admin.get("/settings"), 200, "", `data-company=&#34;mino-ai&#34;`)
 	expect(t, admin.get("/audit"), 200, "", "Changed company settings")
+	expect(t, admin.get("/audit"), 200, "", "Chat websites: any website → https://www.mino.ai, https://shop.mino.ai")
 
 	// Regression: templ printed a literal "else" attribute in form fields.
 	for _, path := range []string{"/settings", "/account", "/users/new", "/contacts"} {
