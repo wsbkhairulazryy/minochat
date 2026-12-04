@@ -1,0 +1,60 @@
+package templates
+
+import "time"
+
+// DependencyStatus is the result of one dependency check.
+type DependencyStatus struct {
+	Name    string
+	OK      bool
+	Detail  string
+	Latency time.Duration
+}
+
+func formatLatency(d time.Duration) string {
+	if d < time.Millisecond {
+		return "<1ms"
+	}
+	return d.Round(time.Millisecond).String()
+}
+
+templ Home(version string) {
+	@Layout("Home") {
+		<main class="mx-auto max-w-xl px-6 py-16">
+			<h1 class="text-3xl font-semibold tracking-tight">MinoChat</h1>
+			<p class="mt-2 text-slate-600">
+				The foundation is running. Version <code class="rounded bg-slate-200 px-1.5 py-0.5 text-sm">{ version }</code>
+			</p>
+			<section class="mt-10 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+				<div class="flex items-center justify-between">
+					<h2 class="font-medium">Services</h2>
+					<button
+						type="button"
+						class="rounded-md border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100"
+						hx-get="/partials/status"
+						hx-target="#status"
+					>
+						Check again
+					</button>
+				</div>
+				<div id="status" class="mt-4" hx-get="/partials/status" hx-trigger="load, every 15s">
+					<p class="text-sm text-slate-500">Checking services…</p>
+				</div>
+			</section>
+		</main>
+	}
+}
+
+templ StatusList(items []DependencyStatus) {
+	<ul class="divide-y divide-slate-100">
+		for _, it := range items {
+			<li class="flex items-center justify-between py-2 text-sm">
+				<span>{ it.Name }</span>
+				if it.OK {
+					<span class="font-medium text-emerald-700">Running · { formatLatency(it.Latency) }</span>
+				} else {
+					<span class="font-medium text-red-700">Down · { it.Detail }</span>
+				}
+			</li>
+		}
+	</ul>
+}

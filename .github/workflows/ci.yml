@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: minochat
+          POSTGRES_PASSWORD: minochat
+          POSTGRES_DB: minochat
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U minochat"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgres://minochat:minochat@localhost:5432/minochat?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install generators
+        run: make tools
+
+      - name: Generated code is up to date
+        run: |
+          make generate
+          git diff --exit-code || (echo "::error::Run 'make generate' and commit the result" && exit 1)
+
+      - name: Lint
+        run: make lint
+
+      - name: Test
+        run: make test
+
+      - name: Migrations apply and roll back
+        run: |
+          go run ./cmd/app migrate up
+          go run ./cmd/app migrate down
+          go run ./cmd/app migrate up
+
+      - name: Build
+        run: make build

@@ -1,0 +1,88 @@
+# Development services. Start with `make up`.
+#
+#   PostgreSQL + pgvector  localhost:5432
+#   Redis                  localhost:6379
+#   SeaweedFS (S3 storage) localhost:8333
+#   Mailpit (test email)   smtp localhost:1025  inbox: http://localhost:8025
+#
+# The app itself runs on your machine with `make run` / `make dev`.
+# To run it in a container too: docker compose ... --profile app up
+
+name: minochat
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-minochat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-minochat}
+      POSTGRES_DB: ${POSTGRES_DB:-minochat}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  storage:
+    # SeaweedFS: S3-compatible file storage (WhatsApp media, knowledge-base files).
+    image: chrislusf/seaweedfs:latest
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
+    ports: ["127.0.0.1:8333:8333"]
+    volumes:
+      - storage-data:/data
+      - ./seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9333/cluster/status"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+
+  app:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["serve"]
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgres://${POSTGRES_USER:-minochat}:${POSTGRES_PASSWORD:-minochat}@postgres:5432/${POSTGRES_DB:-minochat}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["worker"]
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgres://${POSTGRES_USER:-minochat}:${POSTGRES_PASSWORD:-minochat}@postgres:5432/${POSTGRES_DB:-minochat}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  postgres-data:
+  redis-data:
+  storage-data:

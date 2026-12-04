@@ -1,0 +1,4 @@
+@import "tailwindcss";
+
+/* Tailwind scans these folders for class names. */
+@source "../templates";
