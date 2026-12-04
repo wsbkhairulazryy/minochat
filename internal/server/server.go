@@ -215,6 +215,7 @@ func (s *Server) Routes() http.Handler {
 
 			r.With(s.require(auth.PermSettingsManage)).Get("/settings", s.handleSettingsForm)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings", s.handleSettings)
+			r.With(s.require(auth.PermSettingsManage)).Get("/settings/website-chat", s.handleWebsiteChatForm)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings/widget", s.handleWidgetSettings)
 			r.Group(func(r chi.Router) {
 				r.Use(s.require(auth.PermSettingsManage))

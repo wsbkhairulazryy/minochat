@@ -54,7 +54,7 @@ func AuditPage(rows []AuditRow, nextBefore int64) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"card overflow-x-auto p-0\"><table class=\"w-full text-left text-body-sm\"><thead class=\"border-b border-soft-mist text-stone-gray\"><tr><th scope=\"col\" class=\"px-4 py-3 font-emphasis\">When</th><th scope=\"col\" class=\"px-4 py-3 font-emphasis\">Who</th><th scope=\"col\" class=\"px-4 py-3 font-emphasis\">What</th><th scope=\"col\" class=\"px-4 py-3 font-emphasis\">IP address</th></tr></thead> <tbody id=\"audit-rows\" class=\"divide-y divide-soft-mist\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"card overflow-x-auto p-0\"><table class=\"table-stack w-full text-left text-body-sm\"><thead class=\"border-b border-soft-mist text-stone-gray\"><tr><th scope=\"col\" class=\"px-4 py-3 font-emphasis\">When</th><th scope=\"col\" class=\"px-4 py-3 font-emphasis\">Who</th><th scope=\"col\" class=\"px-4 py-3 font-emphasis\">What</th><th scope=\"col\" class=\"px-4 py-3 font-emphasis\">IP address</th></tr></thead> <tbody id=\"audit-rows\" class=\"divide-y divide-soft-mist\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -219,14 +219,14 @@ func AuditRows(rows []AuditRow, nextBefore int64) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "</td><td class=\"px-4 py-3 tabular-nums text-stone-gray\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "</td><td class=\"px-4 py-3 tabular-nums text-stone-gray\" data-label=\"IP address\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var11 string
 			templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(r.IP)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/audit.templ`, Line: 60, Col: 60}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/audit.templ`, Line: 60, Col: 84}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 			if templ_7745c5c3_Err != nil {

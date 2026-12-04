@@ -107,4 +107,24 @@
       setTimeout(function () { b.textContent = label; }, 1500);
     });
   });
+
+  // ---- Header menus (<details>) ----------------------------------------------
+  // Close an open menu on a click outside it or on Escape, and keep only one
+  // open at a time.
+  function closeMenus(except) {
+    document.querySelectorAll("header details[open]").forEach(function (d) {
+      if (d !== except) d.removeAttribute("open");
+    });
+  }
+  document.addEventListener("click", function (e) {
+    closeMenus(e.target.closest && e.target.closest("header details"));
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    var open = document.querySelector("header details[open]");
+    if (!open) return;
+    open.removeAttribute("open");
+    var s = open.querySelector("summary");
+    if (s) s.focus();
+  });
 })();

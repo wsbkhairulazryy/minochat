@@ -59,6 +59,10 @@ func (s *Server) handleSettingsForm(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, templates.SettingsPage(s.settingsView(r, f, cur.Days, nil)))
 }
 
+func (s *Server) handleWebsiteChatForm(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusOK, templates.WebsiteChatPage(s.settingsView(r, templates.Form{}, nil, nil)))
+}
+
 func (s *Server) handleWidgetSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	wf := formFrom(r, "welcome", "origins")
@@ -66,9 +70,7 @@ func (s *Server) handleWidgetSettings(w http.ResponseWriter, r *http.Request) {
 	var fe *auth.FieldError
 	if errors.As(err, &fe) {
 		wf.SetError(fe.Field, fe.Message)
-		cur := org.FromStore(currentOrg(ctx))
-		f := templates.Form{Values: map[string]string{"name": cur.Name, "timezone": cur.TimeZone, "open": cur.Open, "close": cur.Close}}
-		s.render(w, r, http.StatusUnprocessableEntity, templates.SettingsPage(s.settingsView(r, f, cur.Days, &wf)))
+		s.render(w, r, http.StatusUnprocessableEntity, templates.WebsiteChatPage(s.settingsView(r, templates.Form{}, nil, &wf)))
 		return
 	}
 	if err != nil {
@@ -76,7 +78,7 @@ func (s *Server) handleWidgetSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.flash(ctx, "Website chat settings saved.")
-	s.redirect(w, r, "/settings#website-chat")
+	s.redirect(w, r, "/settings/website-chat")
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {

@@ -94,3 +94,38 @@ func describedBy(f Form, o FieldOpts) string {
 	}
 	return ""
 }
+
+// BackLink goes up one level. On touch screens its tap area is 44px tall
+// without taking more room.
+templ BackLink(href, label string) {
+	<p class="mb-4 text-body-sm"><a href={ templ.SafeURL(href) } class="link back-link">← { label }</a></p>
+}
+
+// SettingsTabs moves between the settings pages.
+templ SettingsTabs(current string) {
+	<nav class="-mt-2 mb-8 flex max-w-3xl overflow-x-auto border-b border-soft-mist sm:gap-1" aria-label="Settings">
+		@settingsTab(current, "company", "/settings", "Company", "")
+		@settingsTab(current, "widget", "/settings/website-chat", "Website chat", "")
+		@settingsTab(current, "ai", "/settings/ai", "AI assistant", "AI")
+		@settingsTab(current, "integrations", "/settings/integrations", "Integrations", "")
+	</nav>
+}
+
+templ settingsTab(current, tab, href, label, short string) {
+	<a
+		href={ templ.SafeURL(href) }
+		class={ "-mb-px flex h-11 shrink-0 items-center whitespace-nowrap border-b-2 px-2 text-body-sm sm:px-3",
+			templ.KV("border-midnight-wine font-emphasis", current == tab),
+			templ.KV("border-transparent text-stone-gray hover:text-ink-charcoal", current != tab) }
+		if current == tab {
+			aria-current="page"
+		}
+	>
+		if short != "" {
+			<span class="sm:hidden">{ short }</span>
+			<span class="hidden sm:inline">{ label }</span>
+		} else {
+			{ label }
+		}
+	</a>
+}

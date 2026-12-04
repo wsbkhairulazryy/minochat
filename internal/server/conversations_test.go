@@ -318,7 +318,7 @@ func TestWidgetSecurity(t *testing.T) {
 	// Listing websites restricts where the chat can be embedded.
 	expect(t, admin.post("/settings/widget", "welcome", "Hello!", "origins", "www.mino.ai"), 422, "", "website address")
 	expect(t, admin.post("/settings/widget", "welcome", "Hello!", "origins", "https://www.mino.ai\nhttps://shop.mino.ai/"),
-		200, "/settings", "Website chat settings saved")
+		200, "/settings/website-chat", "Website chat settings saved")
 	res, _ := v.do(http.MethodGet, "/widget/"+company+"/chat", nil)
 	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self' https://www.mino.ai https://shop.mino.ai;") {
 		t.Errorf("CSP = %q", csp)
@@ -326,7 +326,14 @@ func TestWidgetSecurity(t *testing.T) {
 	if !strings.Contains(e.visitor().thread(), "Hello!") {
 		t.Error("welcome message not updated")
 	}
-	expect(t, admin.get("/settings"), 200, "", `data-company=&#34;mino-ai&#34;`)
+	expect(t, admin.get("/settings/website-chat"), 200, "", `data-company=&#34;mino-ai&#34;`)
+	// Every settings page shares the tabs; phones and tablets get the menu.
+	for _, path := range []string{"/settings", "/settings/website-chat", "/settings/ai", "/settings/integrations"} {
+		p := admin.get(path)
+		if !p.has(`aria-label="Settings"`) || !p.has(`aria-current="page"`) || !p.has("data-menu") {
+			t.Errorf("%s: settings tabs or menu missing", path)
+		}
+	}
 	expect(t, admin.get("/audit"), 200, "", "Changed company settings")
 	expect(t, admin.get("/audit"), 200, "", "Chat websites: any website → https://www.mino.ai, https://shop.mino.ai")
 

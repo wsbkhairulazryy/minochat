@@ -13,11 +13,13 @@ type IntegrationRow struct {
 
 templ IntegrationsPage(rows []IntegrationRow, simulator bool) {
 	@AppLayout("Integrations", NavSettings) {
-		<p class="mb-4 text-body-sm"><a href="/settings" class="link">← Company settings</a></p>
-		@PageHeader("Integrations", "Connections to other services. Secrets are stored encrypted and never shown again in full.") {
+		@PageHeader("Settings", "These apply to everyone at your company.")
+		@SettingsTabs("integrations")
+		<div class="-mt-2 mb-6 flex max-w-3xl flex-wrap items-center justify-between gap-4">
+			<p class="max-w-xl text-stone-gray">Connections to other services. Secrets are stored encrypted and never shown again in full.</p>
 			<a href="/settings/integrations/whatsapp/new" class="btn btn-primary">Connect WhatsApp</a>
-		}
-		<div class="grid max-w-3xl gap-4">
+		</div>
+		<div class="grid max-w-3xl grid-cols-1 gap-4">
 			for _, r := range rows {
 				<a href={ templ.SafeURL("/settings/integrations/" + r.ID) } class="card block p-5 hover:border-ink-charcoal/30">
 					<div class="flex flex-wrap items-center justify-between gap-3">
@@ -86,7 +88,7 @@ type WhatsAppFormView struct {
 
 templ WhatsAppFormPage(v WhatsAppFormView) {
 	@AppLayout("WhatsApp connection", NavSettings) {
-		<p class="mb-4 text-body-sm"><a href="/settings/integrations" class="link">← Integrations</a></p>
+		@BackLink("/settings/integrations", "Integrations")
 		if v.ID == "" {
 			@PageHeader("Connect WhatsApp", "Uses Meta's WhatsApp Business Cloud API. You'll need a Meta app with the WhatsApp product added.")
 		} else {
@@ -94,7 +96,7 @@ templ WhatsAppFormPage(v WhatsAppFormView) {
 				@integrationStatus(v.Status)
 			}
 		}
-		<div class="grid max-w-3xl gap-6">
+		<div class="grid max-w-3xl grid-cols-1 gap-6">
 			if v.ID != "" {
 				@whatsAppConnection(v)
 			}
@@ -109,9 +111,9 @@ templ WhatsAppFormPage(v WhatsAppFormView) {
 				@Field(v.Form, FieldOpts{Name: "waba_id", Label: "WhatsApp Business Account ID", Required: true, Inputmode: "numeric", Autocomplete: "off"})
 				@Field(v.Form, FieldOpts{Name: "access_token", Label: "Access token", Type: "password", Autocomplete: "off", Hint: secretHint(v.TokenMask, "Use a permanent token from a system user for real use; test tokens expire after 24 hours.")})
 				@Field(v.Form, FieldOpts{Name: "app_secret", Label: "App secret", Type: "password", Autocomplete: "off", Hint: secretHint(v.SecretMask, "Used to check that webhooks really come from Meta.")})
-				<details class="rounded-lg border border-soft-mist p-4">
-					<summary class="cursor-pointer text-body-sm font-emphasis">Advanced</summary>
-					<div class="mt-4 space-y-5">
+				<details class="rounded-lg border border-soft-mist">
+					<summary class="cursor-pointer px-4 py-3 text-body-sm font-emphasis">Advanced</summary>
+					<div class="space-y-5 px-4 pb-4">
 						@Field(v.Form, FieldOpts{Name: "api_version", Label: "Graph API version", Autocomplete: "off", Hint: "Like v23.0. Shown in your Meta app dashboard."})
 						@Field(v.Form, FieldOpts{Name: "api_base", Label: "API address", Autocomplete: "off", Hint: "Leave as https://graph.facebook.com unless you're using the simulator."})
 					</div>
@@ -167,9 +169,9 @@ templ copyField(id, label, value string) {
 	<div>
 		<div class="flex items-center justify-between">
 			<p class="label mb-0">{ label }</p>
-			<button type="button" class="btn btn-ghost h-8 border border-soft-mist text-caption" data-copy={ id }>Copy</button>
+			<button type="button" class="btn btn-ghost h-9 border border-soft-mist" data-copy={ id }>Copy</button>
 		</div>
-		<pre class="mt-2 overflow-x-auto rounded-lg border border-soft-mist bg-warm-parchment p-3 font-mono text-caption"><code id={ id }>{ value }</code></pre>
+		<pre tabindex="0" class="mt-2 overflow-x-auto rounded-lg border border-soft-mist bg-warm-parchment p-3 font-mono text-caption"><code id={ id }>{ value }</code></pre>
 	</div>
 }
 

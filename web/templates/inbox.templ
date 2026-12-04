@@ -16,6 +16,7 @@ type ConvRow struct {
 	When       string
 	Waiting    bool
 	WaitingFor string // "12 min"
+	LongWait   bool   // waiting long enough to need attention
 	Assignee   string
 	Channel    string
 	Selected   bool
@@ -130,6 +131,9 @@ templ InboxPage(v InboxView) {
 				class={ "min-h-0 flex-col border-r border-soft-mist bg-warm-parchment", templ.KV("hidden lg:flex", v.Selected != nil), templ.KV("flex", v.Selected == nil) }
 				aria-label="Conversations"
 			>
+				if v.Selected == nil {
+					<h1 class="sr-only">Inbox</h1>
+				}
 				<div
 					id="conv-list"
 					class="flex min-h-0 flex-1 flex-col"
@@ -148,7 +152,7 @@ templ InboxPage(v InboxView) {
 				<section class="hidden items-center justify-center p-12 text-center lg:flex xl:col-span-2">
 					<div class="max-w-sm">
 						<p class="text-subheading">Pick a conversation</p>
-						<p class="mt-2 text-stone-gray">New messages from your website chat appear here as they arrive.</p>
+						<p class="mt-2 text-stone-gray">New messages from your website chat and WhatsApp appear on the left as they arrive.</p>
 					</div>
 				</section>
 			}
@@ -165,7 +169,7 @@ func selectedID(v InboxView) string {
 
 // ConversationList is the view tabs and the list; it refreshes itself.
 templ ConversationList(v InboxView) {
-	<nav class="flex gap-1 overflow-x-auto border-b border-soft-mist px-3 py-3" aria-label="Inbox views">
+	<nav class="flex flex-wrap gap-1 border-b border-soft-mist px-3 py-3" aria-label="Inbox views">
 		@viewTab(v, "unassigned", "Unassigned", v.Counts.Unassigned)
 		@viewTab(v, "mine", "Mine", v.Counts.Mine)
 		if v.Counts.Bot > 0 || v.View == "bot" {
@@ -193,7 +197,7 @@ templ ConversationList(v InboxView) {
 						if c.Bot {
 							<span class="badge">AI answering</span>
 						} else if c.Waiting {
-							<span class="status status-down">Waiting { c.WaitingFor }</span>
+							<span class={ "status", templ.KV("status-down", c.LongWait), templ.KV("status-neutral", !c.LongWait) }>Waiting { c.WaitingFor }</span>
 						}
 						if c.HandedOver != "" {
 							<span>Handed over: { c.HandedOver }</span>
@@ -228,7 +232,7 @@ func emptyListText(view string) string {
 templ viewTab(v InboxView, view, label string, count int64) {
 	<a
 		href={ templ.SafeURL(inboxURL(view, "")) }
-		class={ "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-body-sm",
+		class={ "flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-body-sm",
 			templ.KV("bg-lilac-mist font-emphasis", v.View == view), templ.KV("hover:bg-ink-charcoal/5", v.View != view) }
 		if v.View == view {
 			aria-current="page"
@@ -260,8 +264,10 @@ templ conversationPane(view string, c ConversationView) {
 		</div>
 		<div
 			id="thread"
-			class="min-h-0 flex-1 overflow-y-auto bg-warm-parchment/50 px-4 py-6 sm:px-8"
+			class="min-h-0 flex-1 overflow-y-auto bg-warm-parchment px-4 py-6 sm:px-8"
 			data-scroll-bottom
+			tabindex="0"
+			aria-label="Messages"
 			hx-get={ "/inbox/" + c.ID + "/thread" }
 			hx-trigger="live:message from:body"
 			hx-swap="innerHTML"
@@ -278,7 +284,7 @@ templ conversationPane(view string, c ConversationView) {
 templ ConversationHeader(view string, c ConversationView) {
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-soft-mist px-4 py-3 sm:px-6">
 		<div class="min-w-0">
-			<a href={ templ.SafeURL(inboxURL(view, "")) } class="link text-body-sm lg:hidden">← Inbox</a>
+			<a href={ templ.SafeURL(inboxURL(view, "")) } class="link back-link text-body-sm lg:hidden">← Inbox</a>
 			<h1 class="truncate text-label font-emphasis">{ c.Name }</h1>
 			<p class="text-body-sm text-stone-gray">
 				{ c.Channel }
@@ -311,7 +317,7 @@ templ ConversationHeader(view string, c ConversationView) {
 				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") } class="flex items-center gap-2">
 					<input type="hidden" name="view" value={ view }/>
 					<label for="assignee" class="sr-only">Assigned to</label>
-					<select id="assignee" name="assignee" class="input h-9 w-48 text-body-sm">
+					<select id="assignee" name="assignee" class="input h-9 w-40 text-body-sm sm:w-48">
 						<option value="" selected?={ c.AssigneeID == "" }>Unassigned</option>
 						for _, o := range c.Assignees {
 							<option value={ o.Value } selected?={ o.Value == c.AssigneeID }>{ o.Label }</option>
@@ -340,7 +346,7 @@ templ ConversationHeader(view string, c ConversationView) {
 				if c.Closed {
 					<button type="submit" class="btn btn-secondary h-9">Reopen</button>
 				} else {
-					<button type="submit" class="btn btn-primary h-9">Close</button>
+					<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Close</button>
 				}
 			</form>
 		</div>
@@ -597,24 +603,33 @@ templ textComposer(c ConversationView) {
 				<button type="submit" class="btn btn-primary">Send</button>
 			</div>
 			<p class="hint mt-1.5" data-form-error role="alert"></p>
+			<div class="flex flex-wrap items-center justify-between gap-x-4 text-caption text-stone-gray">
+				if c.BotActive {
+					<p>Sending a reply takes over from { c.BotName }.</p>
+				} else {
+					<p class="hidden sm:block">Enter to send · Shift+Enter for a new line</p>
+				}
+				if c.WhatsApp {
+					@templateLink(c)
+				}
+			</div>
 		</form>
-		if c.WhatsApp {
-			<div class="bg-paper-white px-4 pb-3 sm:px-6">
-				<button
-					type="button"
-					class="link text-caption"
+	}
+}
+
+templ templateLink(c ConversationView) {
+	<button
+		type="button"
+		class="link -my-2 py-2 text-caption"
 					hx-get={ "/inbox/" + c.ID + "/composer/templates" }
 					hx-target="#composer"
 					hx-swap="outerHTML"
-				>Send a WhatsApp template instead</button>
-			</div>
-		}
-	}
+	>Send a WhatsApp template instead</button>
 }
 
 templ contactPanel(c ConversationView) {
 	<aside class="hidden min-h-0 overflow-y-auto border-l border-soft-mist bg-warm-parchment p-5 xl:block" aria-label="Contact">
-		<h2 class="text-label font-emphasis">Contact</h2>
+		<h2 class="font-emphasis">Contact</h2>
 		<form method="post" action={ templ.SafeURL("/contacts/" + c.ContactID) } class="mt-4 space-y-4" novalidate>
 			<input type="hidden" name="back" value={ "/inbox/" + c.ID }/>
 			@FormError(c.ContactForm)
@@ -622,7 +637,7 @@ templ contactPanel(c ConversationView) {
 			@Field(c.ContactForm, FieldOpts{Name: "email", Label: "Email", Type: "email", Autocomplete: "off"})
 			<button type="submit" class="btn btn-secondary h-9">Save contact</button>
 		</form>
-		<h2 class="mt-8 text-label font-emphasis">Conversations</h2>
+		<h2 class="mt-8 font-emphasis">Conversations</h2>
 		<ul class="mt-3 space-y-2">
 			for _, p := range c.Previous {
 				<li>

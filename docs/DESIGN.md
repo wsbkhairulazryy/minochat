@@ -60,7 +60,19 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
 | `label`, `input`, `hint`, `error` | Form fields. Set `aria-invalid="true"` on an input with an error, and link the message with `aria-describedby`. |
 | `badge` | Lilac pill for tags and counts. |
 | `status status-ok` / `status status-down` | Dot plus a word for system state. |
+| `status status-neutral` | Dot plus a word for a state that needs no alarm yet (a customer waiting 3 min). |
 | `link` | Violet link that underlines on hover. |
+| `link back-link` | "← Up one level" link. 44px tap area without taking more room. Use the `BackLink` template. |
+| `table-stack` | Add to a `<table>`: on phones each row becomes a small card. Put `data-label="…"` on cells whose meaning isn't obvious without the column heading. |
+| `SettingsTabs` (template) | Underlined tabs across the settings pages. One page per tab; no "← Company settings" links. |
+
+## Navigation
+
+- From 1024px (`lg`) the header shows every section in a row. Below that it
+  shows Inbox (with its count) and a **Menu** button that opens the rest.
+- Order: daily work first (Inbox, Contacts, Knowledge), then admin (Users,
+  Audit log, System status, Settings).
+- Header menus are `<details>`; `app.js` closes them on Escape or a click outside.
 
 ## Rules
 
@@ -68,4 +80,15 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
 - Don't add new accent colours (blue, green, red) for decoration.
 - The page header is sticky, semi-transparent and blurred, with a 1px bottom border.
 - Inline `<script>` and `onclick=` are blocked by the security policy. Use HTMX attributes, or a file in `web/static/js`.
+- Every tap target is at least 44px tall on phones (buttons, tabs, menu items,
+  checkbox rows). Make the whole label clickable for checkboxes and radios.
+- No page may scroll sideways at 375px. Give grids `grid-cols-1` (not an implicit
+  auto column) so long text truncates instead of widening the page.
+- Red means "act now": a customer waiting 15 minutes or more (`LongWait`),
+  a failed delivery, a form error. Shorter waits use `status-neutral`.
+- One filled (wine) button per view. In a conversation that is **Send**;
+  Close and Assign are outlined.
+- Scrolling areas (the message thread, code blocks) get `tabindex="0"` and a
+  label so keyboard users can scroll them, and a solid background (a
+  see-through background on a scrolling area can leave smears while scrolling).
 - Build new screens from these classes. Add a new component here and to the style guide before using it in several places.

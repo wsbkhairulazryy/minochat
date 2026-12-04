@@ -12,14 +12,14 @@ type ContactRow struct {
 templ ContactsPage(rows []ContactRow, search string) {
 	@AppLayout("Contacts", NavContacts) {
 		@PageHeader("Contacts", "Everyone who has written to you.") {
-			<form method="get" action="/contacts" class="flex gap-2" role="search">
+			<form method="get" action="/contacts" class="flex w-full gap-2 sm:w-auto" role="search">
 				<label for="q" class="sr-only">Search contacts</label>
-				<input id="q" name="q" type="search" value={ search } placeholder="Search name or email" class="input w-64"/>
+				<input id="q" name="q" type="search" value={ search } placeholder="Search name or email" class="input min-w-0 flex-1 sm:w-64"/>
 				<button type="submit" class="btn btn-secondary">Search</button>
 			</form>
 		}
 		<div class="card overflow-x-auto p-0">
-			<table class="w-full text-left text-body-sm">
+			<table class="table-stack w-full text-left text-body-sm">
 				<thead class="border-b border-soft-mist text-stone-gray">
 					<tr>
 						<th scope="col" class="px-4 py-3 font-emphasis">Name</th>
@@ -31,10 +31,10 @@ templ ContactsPage(rows []ContactRow, search string) {
 				<tbody class="divide-y divide-soft-mist">
 					for _, c := range rows {
 						<tr>
-							<td class="px-4 py-3"><a href={ templ.SafeURL("/contacts/" + c.ID) } class="font-emphasis hover:underline">{ c.Name }</a></td>
+							<td class="px-4 py-3"><a href={ templ.SafeURL("/contacts/" + c.ID) } class="inline-block py-1 font-emphasis hover:underline sm:py-0">{ c.Name }</a></td>
 							<td class="px-4 py-3 text-stone-gray">{ c.Email }</td>
-							<td class="px-4 py-3 tabular-nums">{ i64toa(c.Conversations) }</td>
-							<td class="px-4 py-3 tabular-nums text-stone-gray">{ c.LastSeen }</td>
+							<td class="px-4 py-3 tabular-nums" data-label="Conversations">{ i64toa(c.Conversations) }</td>
+							<td class="px-4 py-3 tabular-nums text-stone-gray" data-label="Last seen">{ c.LastSeen }</td>
 						</tr>
 					}
 				</tbody>
@@ -54,9 +54,9 @@ templ ContactsPage(rows []ContactRow, search string) {
 
 templ ContactPage(id string, title string, f Form, convs []PrevConversation, firstSeen string) {
 	@AppLayout(title, NavContacts) {
-		<p class="mb-4 text-body-sm"><a href="/contacts" class="link">← All contacts</a></p>
+		@BackLink("/contacts", "All contacts")
 		@PageHeader(title, "First seen "+firstSeen)
-		<div class="grid max-w-4xl gap-6 md:grid-cols-[1fr_1fr]">
+		<div class="grid max-w-4xl grid-cols-1 gap-6 md:grid-cols-2">
 			<form method="post" action={ templ.SafeURL("/contacts/" + id) } class="card space-y-5 p-6" novalidate>
 				<h2 class="text-label font-emphasis">Details</h2>
 				<input type="hidden" name="back" value={ "/contacts/" + id }/>

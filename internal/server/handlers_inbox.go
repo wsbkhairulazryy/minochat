@@ -47,6 +47,9 @@ func shortTime(r *http.Request, t time.Time) string {
 }
 
 // waitedFor is "just now", "12 min", "3 h" or "2 d".
+// LongWait is how long a customer can wait before the inbox shows it in red.
+const LongWait = 15 * time.Minute
+
 func waitedFor(since time.Time) string {
 	d := time.Since(since)
 	switch {
@@ -92,6 +95,7 @@ func (s *Server) inboxView(r *http.Request, view string, selected *uuid.UUID) (t
 		}
 		if c.WaitingSince != nil && c.Status == store.ConversationStatusOpen {
 			row.Waiting, row.WaitingFor = true, waitedFor(*c.WaitingSince)
+			row.LongWait = time.Since(*c.WaitingSince) >= LongWait
 		}
 		row.Bot = c.BotActive && c.Status == store.ConversationStatusOpen
 		if !row.Bot && row.Waiting && c.HandoffReason != "" && c.HandoffReason != "agent_took_over" {

@@ -84,8 +84,33 @@ templ Styleguide() {
 					<span class="badge">WhatsApp</span>
 					<span class="badge">3 unread</span>
 					<span class="status status-ok">Running</span>
-					<span class="status status-down">SLA breached</span>
+					<span class="status status-neutral">Waiting 3 min</span>
+					<span class="status status-down">Waiting 40 min</span>
 					<a class="link" href="#">View conversation</a>
+					<a class="link back-link text-body-sm" href="#">← All contacts</a>
+				</div>
+			}
+			@sgSection("Settings tabs") {
+				@SettingsTabs("company")
+			}
+			@sgSection("Table (stacks into cards on phones)") {
+				<div class="card overflow-x-auto p-0">
+					<table class="table-stack w-full text-left text-body-sm">
+						<thead class="border-b border-soft-mist text-stone-gray">
+							<tr>
+								<th scope="col" class="px-4 py-3 font-emphasis">Name</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Conversations</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Last seen</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-soft-mist">
+							<tr>
+								<td class="px-4 py-3 font-emphasis">Siti Aminah</td>
+								<td class="px-4 py-3 tabular-nums" data-label="Conversations">3</td>
+								<td class="px-4 py-3 tabular-nums text-stone-gray" data-label="Last seen">5 Dec, 10:12</td>
+							</tr>
+						</tbody>
+					</table>
 				</div>
 			}
 			@sgSection("Dark band") {

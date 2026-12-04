@@ -652,7 +652,7 @@ func TestSettings(t *testing.T) {
 	admin, _ := e.newAdmin()
 
 	p := admin.get("/settings")
-	expect(t, p, 200, "/settings", "Company settings")
+	expect(t, p, 200, "/settings", "Business hours")
 	if !p.has(`value="Mino.AI"`) || !p.has(`value="10:00"`) || !p.has(`value="17:00"`) {
 		t.Fatal("defaults missing: Mino.AI, 10:00-17:00")
 	}

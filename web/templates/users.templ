@@ -36,7 +36,7 @@ templ UsersPage(rows []UserRow, canManage bool) {
 			}
 		}
 		<div class="card overflow-x-auto p-0">
-			<table class="w-full text-left text-body-sm">
+			<table class="table-stack w-full text-left text-body-sm">
 				<thead class="border-b border-soft-mist text-stone-gray">
 					<tr>
 						<th scope="col" class="px-4 py-3 font-emphasis">Name</th>
@@ -50,22 +50,22 @@ templ UsersPage(rows []UserRow, canManage bool) {
 					for _, u := range rows {
 						<tr class={ templ.KV("text-stone-gray", u.State == "disabled") }>
 							<td class="px-4 py-3">
-								<a href={ templ.SafeURL("/users/" + u.ID) } class="font-emphasis text-ink-charcoal hover:underline">{ u.Name }</a>
+								<a href={ templ.SafeURL("/users/" + u.ID) } class="inline-block py-1 font-emphasis text-ink-charcoal hover:underline sm:py-0">{ u.Name }</a>
 								if u.IsSelf {
 									<span class="ml-1 text-stone-gray">(you)</span>
 								}
 								<p class="text-stone-gray">{ u.Email }</p>
 							</td>
-							<td class="px-4 py-3">{ u.RoleLabel }</td>
+							<td class="px-4 py-3" data-label="Role">{ u.RoleLabel }</td>
 							<td class="px-4 py-3">@userState(u.State)</td>
-							<td class="px-4 py-3">
+							<td class="px-4 py-3" data-label="Two-step login">
 								if u.TwoFactor {
 									On
 								} else {
 									<span class="text-stone-gray">Off</span>
 								}
 							</td>
-							<td class="px-4 py-3 tabular-nums">{ u.LastLogin }</td>
+							<td class="px-4 py-3 tabular-nums" data-label="Last login">{ u.LastLogin }</td>
 						</tr>
 					}
 				</tbody>
@@ -87,7 +87,7 @@ templ userState(state string) {
 
 templ UserFormPage(v UserFormView) {
 	@AppLayout(userFormTitle(v), NavUsers) {
-		<p class="mb-4 text-body-sm"><a href="/users" class="link">← All users</a></p>
+		@BackLink("/users", "All users")
 		if v.Editing {
 			@PageHeader(v.Row.Name, v.Row.Email) {
 				@userState(v.Row.State)
@@ -95,7 +95,7 @@ templ UserFormPage(v UserFormView) {
 		} else {
 			@PageHeader("Invite someone", "They'll get an email with a link to set their password. The link works for 3 days.")
 		}
-		<div class="grid max-w-3xl gap-6">
+		<div class="grid max-w-3xl grid-cols-1 gap-6">
 			if v.CanManage {
 				<form method="post" action={ templ.SafeURL(userFormAction(v)) } class="card space-y-6 p-6" novalidate>
 					@FormError(v.Form)
@@ -120,7 +120,7 @@ templ UserFormPage(v UserFormView) {
 											type="radio"
 											name="role"
 											value={ r.Value }
-											class="accent-midnight-wine"
+											class="h-4 w-4 accent-midnight-wine"
 											checked?={ v.Form.Value("role") == r.Value }
 											disabled?={ v.Editing && v.Row.IsSelf }
 										/>

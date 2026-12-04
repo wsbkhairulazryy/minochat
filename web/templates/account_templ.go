@@ -64,7 +64,7 @@ func AccountPage(a AccountView) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"grid max-w-3xl gap-6\"><section class=\"card p-6\" aria-labelledby=\"profile-heading\"><h2 id=\"profile-heading\" class=\"text-label font-emphasis\">Profile</h2><dl class=\"mt-4 grid grid-cols-[8rem_1fr] gap-y-2 text-body-sm\"><dt class=\"text-stone-gray\">Email</dt><dd>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"grid max-w-3xl grid-cols-1 gap-6\"><section class=\"card p-6\" aria-labelledby=\"profile-heading\"><h2 id=\"profile-heading\" class=\"text-label font-emphasis\">Profile</h2><dl class=\"mt-4 grid grid-cols-[8rem_1fr] gap-y-2 text-body-sm\"><dt class=\"text-stone-gray\">Email</dt><dd>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

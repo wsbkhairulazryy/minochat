@@ -16,7 +16,7 @@ templ AuditPage(rows []AuditRow, nextBefore int64) {
 	@AppLayout("Audit log", NavAudit) {
 		@PageHeader("Audit log", "Sign-ins, account changes and other security events, newest first.")
 		<div class="card overflow-x-auto p-0">
-			<table class="w-full text-left text-body-sm">
+			<table class="table-stack w-full text-left text-body-sm">
 				<thead class="border-b border-soft-mist text-stone-gray">
 					<tr>
 						<th scope="col" class="px-4 py-3 font-emphasis">When</th>
@@ -57,7 +57,7 @@ templ AuditRows(rows []AuditRow, nextBefore int64) {
 					<p class="text-stone-gray">{ r.Details }</p>
 				}
 			</td>
-			<td class="px-4 py-3 tabular-nums text-stone-gray">{ r.IP }</td>
+			<td class="px-4 py-3 tabular-nums text-stone-gray" data-label="IP address">{ r.IP }</td>
 		</tr>
 	}
 	if nextBefore > 0 {

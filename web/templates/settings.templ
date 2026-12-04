@@ -13,13 +13,9 @@ type SettingsView struct {
 
 templ SettingsPage(v SettingsView) {
 	@AppLayout("Settings", NavSettings) {
-		@PageHeader("Company settings", "These apply to everyone at your company.") {
-			<div class="flex flex-wrap gap-2">
-				<a href="/settings/ai" class="btn btn-secondary">AI assistant</a>
-				<a href="/settings/integrations" class="btn btn-ghost border border-soft-mist">Integrations</a>
-			</div>
-		}
-		<form method="post" action="/settings" class="grid max-w-3xl gap-6" novalidate>
+		@PageHeader("Settings", "These apply to everyone at your company.")
+		@SettingsTabs("company")
+		<form method="post" action="/settings" class="grid max-w-3xl grid-cols-1 gap-6" novalidate>
 			@FormError(v.Form)
 			<section class="card space-y-5 p-6" aria-labelledby="company-heading">
 				<h2 id="company-heading" class="text-label font-emphasis">Company</h2>
@@ -49,8 +45,8 @@ templ SettingsPage(v SettingsView) {
 					<legend class="label">Working days</legend>
 					<div class="flex flex-wrap gap-2">
 						for i, day := range v.Weekdays {
-							<label class="flex cursor-pointer items-center gap-2 rounded-lg border border-soft-mist bg-paper-white px-3 py-2 text-body-sm has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40">
-								<input type="checkbox" name="days" value={ itoa(i + 1) } class="accent-midnight-wine" checked?={ v.Days[i+1] }/>
+							<label class="flex h-11 cursor-pointer items-center gap-2 rounded-lg border border-soft-mist bg-paper-white px-3 text-body-sm has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40">
+								<input type="checkbox" name="days" value={ itoa(i + 1) } class="h-4 w-4 accent-midnight-wine" checked?={ v.Days[i+1] }/>
 								{ day[:3] }
 							</label>
 						}
@@ -77,12 +73,20 @@ templ SettingsPage(v SettingsView) {
 				<button type="submit" class="btn btn-primary">Save settings</button>
 			</div>
 		</form>
+	}
+}
+
+// WebsiteChatPage is Settings → Website chat.
+templ WebsiteChatPage(v SettingsView) {
+	@AppLayout("Website chat", NavSettings) {
+		@PageHeader("Settings", "These apply to everyone at your company.")
+		@SettingsTabs("widget")
 		@widgetSettings(v)
 	}
 }
 
 templ widgetSettings(v SettingsView) {
-	<section class="card mt-10 max-w-3xl space-y-5 p-6" aria-labelledby="widget-heading" id="website-chat">
+	<section class="card max-w-3xl space-y-5 p-6" aria-labelledby="widget-heading" id="website-chat">
 		<div>
 			<h2 id="widget-heading" class="text-label font-emphasis">Website chat</h2>
 			<p class="mt-1 text-body-sm text-stone-gray">
@@ -92,9 +96,9 @@ templ widgetSettings(v SettingsView) {
 		<div>
 			<div class="flex items-center justify-between">
 				<p class="label mb-0">Code for your website</p>
-				<button type="button" class="btn btn-ghost h-8 border border-soft-mist text-caption" data-copy="embed-code">Copy</button>
+				<button type="button" class="btn btn-ghost h-9 border border-soft-mist" data-copy="embed-code">Copy</button>
 			</div>
-			<pre class="mt-2 overflow-x-auto rounded-lg border border-soft-mist bg-warm-parchment p-3 font-mono text-caption"><code id="embed-code">{ v.EmbedCode }</code></pre>
+			<pre tabindex="0" aria-label="Code for your website" class="mt-2 overflow-x-auto rounded-lg border border-soft-mist bg-warm-parchment p-3 font-mono text-caption"><code id="embed-code">{ v.EmbedCode }</code></pre>
 		</div>
 		<form method="post" action="/settings/widget" class="space-y-5" novalidate>
 			@FormError(v.WidgetForm)
