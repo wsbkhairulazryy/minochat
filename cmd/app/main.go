@@ -95,7 +95,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer rdb.Close()
 
-	srv := server.New(log, version,
+	srv := server.New(log, version, server.Options{Styleguide: !cfg.IsProduction()},
 		server.Check{Name: "PostgreSQL", Run: pool.Ping},
 		server.Check{Name: "Redis", Run: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 	)

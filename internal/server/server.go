@@ -23,16 +23,24 @@ type Check struct {
 	Run  func(ctx context.Context) error
 }
 
+// Options switches optional parts of the server on or off.
+type Options struct {
+	// Styleguide serves /styleguide, a page showing every UI component.
+	// Meant for development only.
+	Styleguide bool
+}
+
 // Server serves the web app.
 type Server struct {
 	log     *slog.Logger
 	version string
+	opts    Options
 	checks  []Check
 }
 
 // New creates a Server.
-func New(log *slog.Logger, version string, checks ...Check) *Server {
-	return &Server{log: log, version: version, checks: checks}
+func New(log *slog.Logger, version string, opts Options, checks ...Check) *Server {
+	return &Server{log: log, version: version, opts: opts, checks: checks}
 }
 
 // Routes returns the app's HTTP handler.
@@ -50,6 +58,12 @@ func (s *Server) Routes() http.Handler {
 
 	r.Get("/", s.handleHome)
 	r.Get("/partials/status", s.handleStatus)
+
+	if s.opts.Styleguide {
+		r.Get("/styleguide", func(w http.ResponseWriter, r *http.Request) {
+			s.render(w, r, templates.Styleguide())
+		})
+	}
 
 	return r
 }

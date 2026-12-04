@@ -2,3 +2,230 @@
 
 /* Tailwind scans these folders for class names. */
 @source "../templates";
+
+/* ------------------------------------------------------------------
+   MinoChat design tokens. See docs/DESIGN.md for how to use them.
+   Spacing uses Tailwind's default scale, which is already a 4px grid
+   (p-1 = 4px, p-4 = 16px, gap-2 = 8px).
+   ------------------------------------------------------------------ */
+@theme {
+  /* Brand and neutrals */
+  --color-midnight-wine: #421d24;  /* the one filled action colour */
+  --color-royal-violet: #714cb6;   /* links and focus only */
+  --color-lilac-mist: #d4c7ff;     /* secondary buttons, selected states, badges */
+  --color-deep-lagoon: #0c4243;    /* full-width dark bands only */
+  --color-warm-parchment: #f2f0eb; /* page background */
+  --color-soft-mist: #e3e3e2;      /* hairline borders and dividers */
+  --color-ink-charcoal: #292827;   /* main text */
+  --color-stone-gray: #666666;     /* secondary text */
+  --color-paper-white: #ffffff;    /* cards on the parchment page */
+
+  /* Status colours: for system state only (service down, SLA breached,
+     form errors), always next to a word or icon, never as decoration. */
+  --color-success: #2f6b4f;
+  --color-danger: #a3312b;
+
+  /* Type */
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-weight-book: 460;     /* headings and body: the signature weight */
+  --font-weight-emphasis: 540; /* emphasis in body text */
+
+  --text-caption: 12px;
+  --text-caption--line-height: 1.5;
+  --text-body-sm: 14px;
+  --text-body-sm--line-height: 1.5;
+  --text-body: 16px;
+  --text-body--line-height: 1.5;
+  --text-label: 19px;
+  --text-label--line-height: 1.5;
+  --text-subheading: 26px;
+  --text-subheading--line-height: 1.3;
+  --text-heading-sm: 28px;
+  --text-heading-sm--line-height: 1.14;
+  --text-heading-sm--letter-spacing: -0.022em;
+  --text-heading-lg: 49px;
+  --text-heading-lg--line-height: 1.2;
+  --text-heading-lg--letter-spacing: -0.027em;
+  --text-display: 64px;
+  --text-display--line-height: 0.96;
+  --text-display--letter-spacing: -0.028em;
+
+  /* Shape: 8px for tabs, inputs and small buttons; 16px for cards and large buttons */
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 24px;
+
+  /* The only shadow: a 1px violet inner ring for focus and selection */
+  --shadow-subtle: rgb(113, 76, 182) 0px 0px 0px 1px inset;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/static/fonts/InterVariable.woff2") format("woff2");
+}
+
+@layer base {
+  html {
+    background-color: var(--color-warm-parchment);
+    color: var(--color-ink-charcoal);
+    font-family: var(--font-sans);
+    font-weight: var(--font-weight-book);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4 {
+    font-weight: var(--font-weight-book);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-royal-violet);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Buttons. One filled colour (wine); everything else is lilac or ghost. */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 16px;
+    border-radius: var(--radius-lg);
+    font-size: var(--text-body-sm);
+    font-weight: var(--font-weight-emphasis);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease, opacity 0.15s ease;
+  }
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-lg {
+    height: 48px;
+    padding: 0 20px;
+    border-radius: var(--radius-2xl);
+    font-size: var(--text-body);
+  }
+  .btn-primary {
+    background-color: var(--color-midnight-wine);
+    color: var(--color-paper-white);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--color-midnight-wine) 88%, white);
+  }
+  .btn-secondary {
+    background-color: var(--color-lilac-mist);
+    color: var(--color-ink-charcoal);
+    border: 1px solid var(--color-ink-charcoal);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--color-lilac-mist) 80%, white);
+  }
+  .btn-ghost {
+    background-color: transparent;
+    color: var(--color-ink-charcoal);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--color-ink-charcoal) 6%, transparent);
+  }
+
+  /* Cards: white on parchment, hairline border, never a drop shadow. */
+  .card {
+    background-color: var(--color-paper-white);
+    border: 1px solid var(--color-soft-mist);
+    border-radius: var(--radius-2xl);
+    padding: 16px;
+  }
+
+  /* Links: the only violet text. */
+  .link {
+    color: var(--color-royal-violet);
+    text-decoration-line: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 3px;
+    transition: text-decoration-color 0.2s ease;
+  }
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* Form fields */
+  .label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: var(--text-body-sm);
+    font-weight: var(--font-weight-emphasis);
+  }
+  .input {
+    display: block;
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    background-color: var(--color-paper-white);
+    border: 1px solid var(--color-soft-mist);
+    border-radius: var(--radius-lg);
+    color: var(--color-ink-charcoal);
+    font-size: var(--text-body);
+  }
+  .input::placeholder {
+    color: var(--color-stone-gray);
+  }
+  .input:focus {
+    outline: none;
+    border-color: var(--color-royal-violet);
+    box-shadow: var(--shadow-subtle);
+  }
+  .input[aria-invalid="true"] {
+    border-color: var(--color-danger);
+  }
+  .hint {
+    margin-top: 6px;
+    font-size: var(--text-body-sm);
+    color: var(--color-stone-gray);
+  }
+  .error {
+    margin-top: 6px;
+    font-size: var(--text-body-sm);
+    color: var(--color-danger);
+  }
+
+  /* Badges: lilac pills for tags and counts. */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background-color: var(--color-lilac-mist);
+    color: var(--color-ink-charcoal);
+    font-size: var(--text-caption);
+    font-weight: var(--font-weight-emphasis);
+  }
+
+  /* Status: a dot plus a word, so it never relies on colour alone. */
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-body-sm);
+    font-weight: var(--font-weight-emphasis);
+  }
+  .status::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background-color: currentColor;
+  }
+  .status-ok { color: var(--color-success); }
+  .status-down { color: var(--color-danger); }
+}

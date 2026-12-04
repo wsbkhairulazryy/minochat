@@ -1,0 +1,71 @@
+# MinoChat design system
+
+A warm, quiet, editorial look: cream page, white cards with hairline borders,
+light-weight headings, and colour used only for deliberate moments.
+
+- Tokens and component classes: `web/styles/input.css`
+- Live preview of every component: http://localhost:8080/styleguide (development only)
+
+## Colour
+
+| Token | Value | Use |
+|---|---|---|
+| `warm-parchment` | `#f2f0eb` | Page background. Never use pure white for a whole page. |
+| `paper-white` | `#ffffff` | Cards and panels that sit on the page. |
+| `soft-mist` | `#e3e3e2` | Borders and dividers. |
+| `ink-charcoal` | `#292827` | Main text. Never pure black. |
+| `stone-gray` | `#666666` | Secondary text and hints. |
+| `midnight-wine` | `#421d24` | **The only filled button colour.** |
+| `lilac-mist` | `#d4c7ff` | Secondary buttons, selected items, badges. |
+| `royal-violet` | `#714cb6` | Links and focus rings only. Never a button or a background. |
+| `deep-lagoon` | `#0c4243` | Full-width dark bands only. Never a card or sidebar. |
+| `success` / `danger` | `#2f6b4f` / `#a3312b` | System state only (service down, SLA breached, form errors), always next to a word. |
+
+## Type
+
+Inter Variable (self-hosted in `web/static/fonts`). Headings and body use the
+light **460** weight (`font-book`, the default); use `font-emphasis` (540) for
+emphasis and labels. Don't use bold for headings.
+
+| Class | Size | Use |
+|---|---|---|
+| `text-display` | 64px | Rare: empty states, the login screen |
+| `text-heading-lg` | 49px | Page titles on spacious pages |
+| `text-heading-sm` | 28px | Page titles in the app |
+| `text-subheading` | 26px | Section titles |
+| `text-label` | 19px | Product name, card titles |
+| `text-body` | 16px | Default text |
+| `text-body-sm` | 14px | Table rows, secondary text, buttons |
+| `text-caption` | 12px | Timestamps, metadata |
+
+Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
+
+## Spacing and shape
+
+- 4px grid: Tailwind's default scale (`p-1` = 4px, `p-4` = 16px).
+- Content max width 1200px, side padding 24px (`px-6`).
+- Radius 8px (`rounded-lg`) for inputs, tabs and small buttons; 16px (`rounded-2xl`) for cards and large buttons.
+- **No drop shadows.** Cards are separated by the white-on-cream contrast and a 1px border.
+- The only shadow, `shadow-subtle`, is a 1px violet inner ring for focus or selection.
+
+## Components
+
+| Class | What it is |
+|---|---|
+| `btn btn-primary` | Main action on a screen. Use one per view. |
+| `btn btn-secondary` | Secondary action (lilac with a dark outline). |
+| `btn btn-ghost` | Low-emphasis action: Cancel, toolbar items. |
+| `btn-lg` | Add to any button for a 48px, 16px-radius version. |
+| `card` | White panel on the page. |
+| `label`, `input`, `hint`, `error` | Form fields. Set `aria-invalid="true"` on an input with an error, and link the message with `aria-describedby`. |
+| `badge` | Lilac pill for tags and counts. |
+| `status status-ok` / `status status-down` | Dot plus a word for system state. |
+| `link` | Violet link that underlines on hover. |
+
+## Rules
+
+- Left-align headings and paragraphs; don't centre text longer than two lines.
+- Don't add new accent colours (blue, green, red) for decoration.
+- The page header is sticky, semi-transparent and blurred, with a 1px bottom border.
+- Inline `<script>` and `onclick=` are blocked by the security policy. Use HTMX attributes, or a file in `web/static/js`.
+- Build new screens from these classes. Add a new component here and to the style guide before using it in several places.

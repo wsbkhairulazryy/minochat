@@ -8,11 +8,22 @@ templ Layout(title string) {
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="htmx-config" content='{"includeIndicatorStyles":false}'/>
 			<title>{ title } · MinoChat</title>
+			<link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin/>
 			<link rel="stylesheet" href="/static/css/app.css"/>
 			<script src="/static/js/htmx.min.js" defer></script>
 		</head>
-		<body class="min-h-screen bg-slate-50 text-slate-900 antialiased">
+		<body class="min-h-screen">
+			@header()
 			{ children... }
 		</body>
 	</html>
+}
+
+// header is the sticky top bar: blurred so content shows faintly beneath it.
+templ header() {
+	<header class="sticky top-0 z-10 border-b border-soft-mist bg-warm-parchment/80 backdrop-blur-md">
+		<div class="mx-auto flex h-16 max-w-[1200px] items-center justify-between px-6">
+			<a href="/" class="text-label font-emphasis tracking-tight">MinoChat</a>
+		</div>
+	</header>
 }

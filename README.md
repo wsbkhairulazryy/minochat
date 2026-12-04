@@ -7,7 +7,8 @@ tracks follow-ups as tickets.
 Built as one Go binary with server-rendered HTML (templ + HTMX), PostgreSQL
 (with pgvector), Redis and a PostgreSQL-backed job queue (River).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the phase plan.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the phase plan, and
+[docs/DESIGN.md](docs/DESIGN.md) for the UI design system (preview it at /styleguide).
 
 ## Requirements
 

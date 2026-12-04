@@ -1,0 +1,106 @@
+package templates
+
+// Swatch is one colour token shown in the style guide.
+type Swatch struct {
+	Name  string
+	Class string // Tailwind background class
+	Hex   string
+	Use   string
+}
+
+var swatches = []Swatch{
+	{"Midnight Wine", "bg-midnight-wine", "#421d24", "Primary buttons only"},
+	{"Royal Violet", "bg-royal-violet", "#714cb6", "Links and focus"},
+	{"Lilac Mist", "bg-lilac-mist", "#d4c7ff", "Secondary buttons, selected, badges"},
+	{"Deep Lagoon", "bg-deep-lagoon", "#0c4243", "Full-width dark bands"},
+	{"Warm Parchment", "bg-warm-parchment", "#f2f0eb", "Page background"},
+	{"Soft Mist", "bg-soft-mist", "#e3e3e2", "Borders and dividers"},
+	{"Ink Charcoal", "bg-ink-charcoal", "#292827", "Main text"},
+	{"Stone Gray", "bg-stone-gray", "#666666", "Secondary text"},
+	{"Paper White", "bg-paper-white", "#ffffff", "Cards"},
+	{"Success", "bg-success", "#2f6b4f", "System state only"},
+	{"Danger", "bg-danger", "#a3312b", "System state only"},
+}
+
+templ Styleguide() {
+	@Layout("Style guide") {
+		<main class="mx-auto max-w-[1200px] px-6 py-16">
+			<h1 class="text-heading-lg">Style guide</h1>
+			<p class="mt-4 max-w-xl text-stone-gray">
+				Every MinoChat component in one place. Build new screens from these pieces; rules are in docs/DESIGN.md.
+			</p>
+			@sgSection("Colour") {
+				<div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+					for _, s := range swatches {
+						<div class="card p-0 overflow-hidden">
+							<div class={ "h-16 border-b border-soft-mist", s.Class }></div>
+							<div class="p-4">
+								<p class="font-emphasis">{ s.Name }</p>
+								<p class="text-caption tabular-nums text-stone-gray">{ s.Hex }</p>
+								<p class="mt-1 text-body-sm text-stone-gray">{ s.Use }</p>
+							</div>
+						</div>
+					}
+				</div>
+			}
+			@sgSection("Type") {
+				<div class="card space-y-6 p-8">
+					<p class="text-display">Display 64</p>
+					<p class="text-heading-lg">Heading large 49</p>
+					<p class="text-heading-sm">Heading small 28</p>
+					<p class="text-subheading">Subheading 26</p>
+					<p class="text-label font-bold">Label 19 bold</p>
+					<p class="text-body">Body 16. Customers reach us on WhatsApp; the assistant answers first and hands over to a person when it can't.</p>
+					<p class="text-body-sm text-stone-gray">Body small 14, secondary text.</p>
+					<p class="text-caption text-stone-gray">Caption 12</p>
+				</div>
+			}
+			@sgSection("Buttons") {
+				<div class="card flex flex-wrap items-center gap-4 p-8">
+					<button type="button" class="btn btn-lg btn-primary">Create ticket</button>
+					<button type="button" class="btn btn-primary">Send reply</button>
+					<button type="button" class="btn btn-secondary">Assign to me</button>
+					<button type="button" class="btn btn-ghost">Cancel</button>
+					<button type="button" class="btn btn-primary" disabled>Disabled</button>
+				</div>
+			}
+			@sgSection("Form") {
+				<form class="card max-w-md space-y-5 p-8" action="#">
+					<div>
+						<label class="label" for="sg-email">Email</label>
+						<input class="input" id="sg-email" type="email" placeholder="you@company.com"/>
+						<p class="hint">Use your work email.</p>
+					</div>
+					<div>
+						<label class="label" for="sg-password">Password</label>
+						<input class="input" id="sg-password" type="password" aria-invalid="true" aria-describedby="sg-password-error" value="short"/>
+						<p class="error" id="sg-password-error">Password must be at least 12 characters.</p>
+					</div>
+					<button type="button" class="btn btn-lg btn-primary w-full">Log in</button>
+				</form>
+			}
+			@sgSection("Badges, status and links") {
+				<div class="card flex flex-wrap items-center gap-6 p-8">
+					<span class="badge">WhatsApp</span>
+					<span class="badge">3 unread</span>
+					<span class="status status-ok">Running</span>
+					<span class="status status-down">SLA breached</span>
+					<a class="link" href="#">View conversation</a>
+				</div>
+			}
+			@sgSection("Dark band") {
+				<div class="rounded-2xl bg-deep-lagoon px-8 py-16 text-paper-white">
+					<p class="text-heading-sm">For full-width feature bands only</p>
+					<p class="mt-3 max-w-lg text-paper-white/80">Not for cards, panels or sidebars.</p>
+				</div>
+			}
+		</main>
+	}
+}
+
+templ sgSection(title string) {
+	<section class="mt-16">
+		<h2 class="mb-6 text-subheading">{ title }</h2>
+		{ children... }
+	</section>
+}

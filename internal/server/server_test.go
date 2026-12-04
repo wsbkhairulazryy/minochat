@@ -12,8 +12,12 @@ import (
 )
 
 func newTestServer(checks ...Check) http.Handler {
+	return newTestServerWith(Options{}, checks...)
+}
+
+func newTestServerWith(opts Options, checks ...Check) http.Handler {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(log, "test", checks...).Routes()
+	return New(log, "test", opts, checks...).Routes()
 }
 
 func ok(context.Context) error   { return nil }
@@ -66,5 +70,21 @@ func TestHomeAndStatic(t *testing.T) {
 	}
 	if rec := get(t, h, "/static/js/htmx.min.js"); rec.Code != http.StatusOK {
 		t.Errorf("htmx asset: status = %d", rec.Code)
+	}
+}
+
+func TestStyleguideOnlyWhenEnabled(t *testing.T) {
+	if rec := get(t, newTestServer(), "/styleguide"); rec.Code != http.StatusNotFound {
+		t.Errorf("disabled: status = %d, want 404", rec.Code)
+	}
+	rec := get(t, newTestServerWith(Options{Styleguide: true}), "/styleguide")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Style guide") {
+		t.Errorf("enabled: status = %d", rec.Code)
+	}
+}
+
+func TestFontServed(t *testing.T) {
+	if rec := get(t, newTestServer(), "/static/fonts/InterVariable.woff2"); rec.Code != http.StatusOK {
+		t.Errorf("font: status = %d", rec.Code)
 	}
 }
