@@ -6,6 +6,8 @@ type WidgetView struct {
 	Base    string // "/widget/<company slug>"
 	Open    bool
 	Hours   string // "Mon–Fri, 10:00–17:00 (Malaysia time)"
+	// AIName is set when the AI assistant answers website chats.
+	AIName string
 }
 
 // WidgetThreadView is the conversation as the customer sees it.
@@ -41,7 +43,9 @@ templ WidgetPage(v WidgetView) {
 					<div class="min-w-0">
 						<p class="truncate font-emphasis">{ v.Company }</p>
 						<p class="text-caption text-stone-gray">
-							if v.Open {
+							if v.AIName != "" {
+								{ v.AIName }, our AI assistant, replies first · ask for a person anytime
+							} else if v.Open {
 								<span class="status status-ok text-caption">Online now</span>
 							} else {
 								We're away · { v.Hours }

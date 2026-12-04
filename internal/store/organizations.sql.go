@@ -14,7 +14,7 @@ import (
 const createOrganization = `-- name: CreateOrganization :one
 INSERT INTO organizations (name, slug, timezone)
 VALUES ($1, $2, $3)
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions
 `
 
 type CreateOrganizationParams struct {
@@ -38,12 +38,16 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 		&i.BusinessCloseMinute,
 		&i.WidgetWelcome,
 		&i.WidgetAllowedOrigins,
+		&i.AiWebchat,
+		&i.AiWhatsapp,
+		&i.AiName,
+		&i.AiInstructions,
 	)
 	return i, err
 }
 
 const getOrganization = `-- name: GetOrganization :one
-SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins FROM organizations
+SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions FROM organizations
 WHERE id = $1
 `
 
@@ -62,12 +66,16 @@ func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (Organizati
 		&i.BusinessCloseMinute,
 		&i.WidgetWelcome,
 		&i.WidgetAllowedOrigins,
+		&i.AiWebchat,
+		&i.AiWhatsapp,
+		&i.AiName,
+		&i.AiInstructions,
 	)
 	return i, err
 }
 
 const getOrganizationBySlug = `-- name: GetOrganizationBySlug :one
-SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins FROM organizations
+SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions FROM organizations
 WHERE slug = $1
 `
 
@@ -86,6 +94,10 @@ func (q *Queries) GetOrganizationBySlug(ctx context.Context, slug string) (Organ
 		&i.BusinessCloseMinute,
 		&i.WidgetWelcome,
 		&i.WidgetAllowedOrigins,
+		&i.AiWebchat,
+		&i.AiWhatsapp,
+		&i.AiName,
+		&i.AiInstructions,
 	)
 	return i, err
 }
@@ -95,7 +107,7 @@ UPDATE organizations
 SET name = $2, timezone = $3, business_days = $4,
     business_open_minute = $5, business_close_minute = $6
 WHERE id = $1
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions
 `
 
 type UpdateOrganizationSettingsParams struct {
@@ -129,6 +141,10 @@ func (q *Queries) UpdateOrganizationSettings(ctx context.Context, arg UpdateOrga
 		&i.BusinessCloseMinute,
 		&i.WidgetWelcome,
 		&i.WidgetAllowedOrigins,
+		&i.AiWebchat,
+		&i.AiWhatsapp,
+		&i.AiName,
+		&i.AiInstructions,
 	)
 	return i, err
 }

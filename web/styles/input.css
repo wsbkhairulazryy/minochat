@@ -229,3 +229,15 @@
   .status-ok { color: var(--color-success); }
   .status-down { color: var(--color-danger); }
 }
+
+/* Loading indicators (htmx adds .htmx-request while a request runs). */
+@layer components {
+  .htmx-indicator {
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .htmx-request .htmx-indicator,
+  .htmx-request.htmx-indicator {
+    opacity: 1;
+  }
+}

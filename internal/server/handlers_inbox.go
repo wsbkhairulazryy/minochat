@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,7 +19,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/web/templates"
 )
 
-var inboxViews = map[string]bool{"unassigned": true, "mine": true, "all": true, "closed": true}
+var inboxViews = map[string]bool{"unassigned": true, "mine": true, "bot": true, "all": true, "closed": true}
 
 func inboxView(r *http.Request) string {
 	if v := r.URL.Query().Get("view"); inboxViews[v] {
@@ -77,7 +78,7 @@ func (s *Server) inboxView(r *http.Request, view string, selected *uuid.UUID) (t
 	if err != nil {
 		return v, err
 	}
-	v.Counts = templates.InboxCounts{Unassigned: counts.Unassigned, Mine: counts.Mine, AllOpen: counts.AllOpen}
+	v.Counts = templates.InboxCounts{Unassigned: counts.Unassigned, Mine: counts.Mine, Bot: counts.Bot, AllOpen: counts.AllOpen}
 	list, err := s.Conversations.List(ctx, u, view)
 	if err != nil {
 		return v, err
@@ -92,16 +93,29 @@ func (s *Server) inboxView(r *http.Request, view string, selected *uuid.UUID) (t
 		if c.WaitingSince != nil && c.Status == store.ConversationStatusOpen {
 			row.Waiting, row.WaitingFor = true, waitedFor(*c.WaitingSince)
 		}
+		row.Bot = c.BotActive && c.Status == store.ConversationStatusOpen
+		if !row.Bot && row.Waiting && c.HandoffReason != "" && c.HandoffReason != "agent_took_over" {
+			row.HandedOver = conversation.HandoffReasons[c.HandoffReason]
+		}
 		v.List = append(v.List, row)
 	}
 	return v, nil
 }
 
 func messageViews(r *http.Request, msgs []store.ListMessagesRow, contactName string, forCustomer bool, company string) []templates.MessageView {
-	out := make([]templates.MessageView, len(msgs))
-	for i, m := range msgs {
+	botName := firstNonEmpty(currentOrg(r.Context()).AiName, "Assistant")
+	out := make([]templates.MessageView, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Internal && forCustomer {
+			continue // notes for agents never reach customers
+		}
 		author := contactName
 		switch m.Sender {
+		case store.MessageSenderBot:
+			author = botName + " (AI)"
+			if forCustomer {
+				author = botName + " · AI assistant"
+			}
 		case store.MessageSenderAgent:
 			author = m.SenderName
 			if forCustomer {
@@ -127,7 +141,15 @@ func messageViews(r *http.Request, msgs []store.ListMessagesRow, contactName str
 		if m.MediaKey != "" && !forCustomer {
 			v.MediaURL = "/media/" + strconv.FormatInt(m.ID, 10)
 		}
-		out[i] = v
+		v.Bot = m.Sender == store.MessageSenderBot
+		v.Internal = m.Internal
+		if v.Bot && !forCustomer {
+			var titles []string
+			if json.Unmarshal(m.AiSources, &titles) == nil && len(titles) > 0 {
+				v.Sources = "Based on: " + strings.Join(titles, ", ")
+			}
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -156,6 +178,8 @@ func (s *Server) conversationView(r *http.Request, id uuid.UUID) (templates.Conv
 		Channel: channelLabel(c.Channel), Closed: c.Status == store.ConversationStatusClosed,
 		Started: displayTime(r, c.CreatedAt), AssigneeName: c.AssigneeName,
 		CanAssignOthers: u.Role != store.UserRoleAgent,
+		BotActive:       c.BotActive,
+		BotName:         firstNonEmpty(currentOrg(ctx).AiName, "Assistant"),
 		IsMine:          c.AssigneeID != nil && *c.AssigneeID == u.ID,
 		ContactForm:     templates.Form{Values: map[string]string{"name": c.ContactName, "email": c.ContactEmail}},
 	}
@@ -586,5 +610,20 @@ func (s *Server) handleRetryMessage(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.flash(ctx, "Sending again.")
 	}
+	s.redirect(w, r, inboxURL(r, id))
+}
+
+// handleTakeOver lets an agent answer instead of the AI assistant.
+func (s *Server) handleTakeOver(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.Conversations.TakeOver(ctx, currentUser(ctx), id); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.flash(ctx, "You've taken over. The assistant won't reply in this conversation any more.")
 	s.redirect(w, r, inboxURL(r, id))
 }

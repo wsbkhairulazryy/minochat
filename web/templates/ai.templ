@@ -1,0 +1,383 @@
+package templates
+
+// AISettingsView is Settings → AI assistant.
+type AISettingsView struct {
+	Connected    bool
+	KeyMask      string
+	Status       string // active, error, disabled
+	LastError    string
+	LastChecked  string
+	GeminiForm   Form
+	BotForm      Form
+	Webchat      bool
+	WhatsApp     bool
+	KBReady      int64
+	KBTotal      int64
+	HasWhatsApp  bool
+}
+
+templ AISettingsPage(v AISettingsView) {
+	@AppLayout("AI assistant", NavSettings) {
+		<p class="mb-4 text-body-sm"><a href="/settings" class="link">← Company settings</a></p>
+		@PageHeader("AI assistant", "Answers customers from your knowledge base, and hands over to your team when it can't.")
+		<div class="grid max-w-3xl gap-6">
+			<section class="card space-y-5 p-6" aria-labelledby="gemini-heading">
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<h2 id="gemini-heading" class="text-label font-emphasis">1. Connect Google Gemini</h2>
+					if v.Connected {
+						@integrationStatus(v.Status)
+					}
+				</div>
+				<p class="text-body-sm text-stone-gray">
+					Get a free API key at aistudio.google.com/apikey. The key is stored encrypted. On the free tier, Google may use the questions and answers to improve its products, and there are per-minute limits: fine for testing, but review this before real customers use it.
+				</p>
+				<form method="post" action="/settings/ai/gemini" class="space-y-5" novalidate>
+					@FormError(v.GeminiForm)
+					@Field(v.GeminiForm, FieldOpts{Name: "api_key", Label: "Gemini API key", Type: "password", Autocomplete: "off", Hint: secretHint(v.KeyMask, "Starts with AIza.")})
+					<details class="rounded-lg border border-soft-mist p-4">
+						<summary class="cursor-pointer text-body-sm font-emphasis">Models</summary>
+						<div class="mt-4 grid gap-5 sm:grid-cols-2">
+							@Field(v.GeminiForm, FieldOpts{Name: "chat_model", Label: "Answers", Autocomplete: "off", Hint: "Free tier: gemini-3.5-flash-lite"})
+							@Field(v.GeminiForm, FieldOpts{Name: "embed_model", Label: "Search", Autocomplete: "off", Hint: "Free tier: gemini-embedding-001"})
+						</div>
+					</details>
+					<div class="flex flex-wrap items-center gap-3">
+						<button type="submit" class="btn btn-primary">Save and test</button>
+						if v.LastError != "" {
+							<p class="text-body-sm text-danger" role="alert">{ v.LastError }</p>
+						} else if v.LastChecked != "" {
+							<p class="text-caption text-stone-gray">Last checked { v.LastChecked }</p>
+						}
+					</div>
+				</form>
+			</section>
+			<section class="card space-y-4 p-6" aria-labelledby="kb-heading">
+				<h2 id="kb-heading" class="text-label font-emphasis">2. Teach it about your business</h2>
+				if v.KBTotal == 0 {
+					<p class="text-body-sm text-stone-gray">The knowledge base is empty. The assistant only answers from what's in it.</p>
+				} else {
+					<p class="text-body-sm text-stone-gray">
+						<span class="font-emphasis tabular-nums">{ i64toa(v.KBReady) }</span> of <span class="tabular-nums">{ i64toa(v.KBTotal) }</span> documents ready.
+					</p>
+				}
+				<div class="flex flex-wrap gap-3">
+					<a href="/knowledge" class="btn btn-secondary">Open the knowledge base</a>
+					<a href="/knowledge/playground" class="btn btn-ghost border border-soft-mist">Try it in the playground</a>
+				</div>
+			</section>
+			<form method="post" action="/settings/ai/bot" class="card space-y-5 p-6" aria-labelledby="bot-heading" novalidate>
+				<h2 id="bot-heading" class="text-label font-emphasis">3. Turn it on</h2>
+				@FormError(v.BotForm)
+				<fieldset>
+					<legend class="label">Answer new conversations on</legend>
+					<div class="space-y-2">
+						<label class="flex items-start gap-3 text-body-sm">
+							<input type="checkbox" name="webchat" value="1" class="mt-0.5 accent-midnight-wine" checked?={ v.Webchat } disabled?={ !v.Connected }/>
+							<span><span class="font-emphasis">Website chat</span><br/><span class="text-stone-gray">Visitors see that an AI assistant is answering, and can ask for a person.</span></span>
+						</label>
+						<label class="flex items-start gap-3 text-body-sm">
+							<input type="checkbox" name="whatsapp" value="1" class="mt-0.5 accent-midnight-wine" checked?={ v.WhatsApp } disabled?={ !v.Connected || !v.HasWhatsApp }/>
+							<span><span class="font-emphasis">WhatsApp</span><br/>
+								<span class="text-stone-gray">
+									if v.HasWhatsApp {
+										Replies through your connected WhatsApp number.
+									} else {
+										Connect a WhatsApp number first.
+									}
+								</span>
+							</span>
+						</label>
+					</div>
+					if !v.Connected {
+						<p class="hint">Connect Gemini first.</p>
+					}
+				</fieldset>
+				@Field(v.BotForm, FieldOpts{Name: "ai_name", Label: "Assistant's name", Required: true, MaxLength: 40, Hint: "Customers see it next to its messages."})
+				<div>
+					<label class="label" for="ai_instructions">Extra guidance (optional)</label>
+					<textarea id="ai_instructions" name="ai_instructions" rows="4" maxlength="1500" class="input h-auto py-2" aria-describedby="ai_instructions-hint" placeholder="For example: Use a friendly, casual tone. Always mention free shipping over RM150.">{ v.BotForm.Value("ai_instructions") }</textarea>
+					if v.BotForm.Err("ai_instructions") != "" {
+						<p class="error">{ v.BotForm.Err("ai_instructions") }</p>
+					} else {
+						<p class="hint" id="ai_instructions-hint">Tone and emphasis. It can't make the assistant answer outside the knowledge base.</p>
+					}
+				</div>
+				<button type="submit" class="btn btn-primary">Save</button>
+			</form>
+		</div>
+	}
+}
+
+// KBDocRow is one document in the knowledge base.
+type KBDocRow struct {
+	ID     string
+	Title  string
+	Source string
+	Status string // processing, ready, failed
+	Error  string
+	Chunks int32
+	Chars  int32
+	Added  string
+}
+
+// KnowledgeView is the knowledge base page.
+type KnowledgeView struct {
+	Docs       []KBDocRow
+	Processing bool
+	Connected  bool
+	Tab        string // faq, text, file
+	FAQForm    Form
+	TextForm   Form
+	FileForm   Form
+}
+
+templ KnowledgePage(v KnowledgeView) {
+	@AppLayout("Knowledge base", NavKnowledge) {
+		@PageHeader("Knowledge base", "What the AI assistant knows. It answers only from these documents.") {
+			<a href="/knowledge/playground" class="btn btn-secondary">Try a question</a>
+		}
+		if !v.Connected {
+			<div class="mb-6 rounded-2xl border border-soft-mist bg-paper-white p-5" role="status">
+				<p class="font-emphasis">Connect Gemini to use the knowledge base</p>
+				<p class="mt-1 text-body-sm text-stone-gray">Documents are added straight away and become searchable once Gemini is connected.</p>
+				<a href="/settings/ai" class="link mt-2 inline-block text-body-sm">Go to Settings → AI assistant</a>
+			</div>
+		}
+		<div class="grid gap-8 xl:grid-cols-[1fr_420px]">
+			<section aria-labelledby="docs-heading">
+				<h2 id="docs-heading" class="sr-only">Documents</h2>
+				<div id="kb-list" class="card overflow-x-auto p-0"
+					if v.Processing {
+						hx-get="/knowledge/list" hx-trigger="every 2s" hx-swap="outerHTML" hx-select="#kb-list"
+					}
+				>
+					@kbList(v)
+				</div>
+				if len(v.Docs) > 0 {
+					<form method="post" action="/knowledge/reindex" class="mt-4" hx-confirm="Index every document again? Do this after changing the search model.">
+						<button type="submit" class="btn btn-ghost border border-soft-mist">Index everything again</button>
+					</form>
+				}
+			</section>
+			<section class="card p-0" aria-labelledby="add-heading">
+				<h2 id="add-heading" class="px-6 pt-5 text-label font-emphasis">Add knowledge</h2>
+				<nav class="mt-3 flex gap-1 border-b border-soft-mist px-5" aria-label="Ways to add knowledge">
+					@kbTab(v.Tab, "faq", "Question & answer")
+					@kbTab(v.Tab, "text", "Paste text")
+					@kbTab(v.Tab, "file", "Upload a file")
+				</nav>
+				<div class="p-6">
+					switch v.Tab {
+						case "text":
+							<form method="post" action="/knowledge/text" class="space-y-5" novalidate>
+								@FormError(v.TextForm)
+								@Field(v.TextForm, FieldOpts{Name: "title", Label: "Title", Required: true, MaxLength: 200, Hint: "Like \"Delivery to Sabah and Sarawak\"."})
+								<div>
+									<label class="label" for="content">Text</label>
+									<textarea id="content" name="content" rows="10" class="input h-auto py-2" required>{ v.TextForm.Value("content") }</textarea>
+									if v.TextForm.Err("content") != "" {
+										<p class="error">{ v.TextForm.Err("content") }</p>
+									}
+								</div>
+								<button type="submit" class="btn btn-primary">Add text</button>
+							</form>
+						case "file":
+							<form method="post" action="/knowledge/upload" enctype="multipart/form-data" class="space-y-5" novalidate>
+								@FormError(v.FileForm)
+								<div>
+									<label class="label" for="file">File</label>
+									<input id="file" name="file" type="file" accept=".pdf,.docx,.txt,.md" required class="block w-full text-body-sm file:mr-3 file:rounded-lg file:border file:border-ink-charcoal file:bg-lilac-mist file:px-3 file:py-2 file:font-emphasis"/>
+									if v.FileForm.Err("file") != "" {
+										<p class="error">{ v.FileForm.Err("file") }</p>
+									} else {
+										<p class="hint">PDF, Word (.docx), .txt or .md, up to 10 MB. Scanned PDFs (pictures of text) can't be read.</p>
+									}
+								</div>
+								@Field(v.FileForm, FieldOpts{Name: "title", Label: "Title (optional)", MaxLength: 200, Hint: "Uses the file name if empty."})
+								<button type="submit" class="btn btn-primary">Upload</button>
+							</form>
+						default:
+							<form method="post" action="/knowledge/faq" class="space-y-5" novalidate>
+								@FormError(v.FAQForm)
+								@Field(v.FAQForm, FieldOpts{Name: "question", Label: "Question", Required: true, MaxLength: 200, Hint: "As a customer would ask it."})
+								<div>
+									<label class="label" for="answer">Answer</label>
+									<textarea id="answer" name="answer" rows="5" class="input h-auto py-2" required>{ v.FAQForm.Value("answer") }</textarea>
+									if v.FAQForm.Err("answer") != "" {
+										<p class="error">{ v.FAQForm.Err("answer") }</p>
+									}
+								</div>
+								<button type="submit" class="btn btn-primary">Add question</button>
+							</form>
+					}
+				</div>
+			</section>
+		</div>
+	}
+}
+
+templ kbTab(current, tab, label string) {
+	<a
+		href={ templ.SafeURL("/knowledge?tab=" + tab) }
+		class={ "-mb-px border-b-2 px-3 py-2 text-body-sm", templ.KV("border-midnight-wine font-emphasis", current == tab), templ.KV("border-transparent text-stone-gray hover:text-ink-charcoal", current != tab) }
+		if current == tab {
+			aria-current="page"
+		}
+	>{ label }</a>
+}
+
+templ kbList(v KnowledgeView) {
+	if len(v.Docs) == 0 {
+		<div class="p-8 text-center">
+			<p class="font-emphasis">No knowledge yet</p>
+			<p class="mx-auto mt-1 max-w-md text-body-sm text-stone-gray">Add your FAQs, policies and product details. Or start with sample content for a made-up company, to see how the assistant works.</p>
+			<form method="post" action="/knowledge/samples" class="mt-4">
+				<button type="submit" class="btn btn-secondary">Add sample content (fictional)</button>
+			</form>
+		</div>
+	} else {
+		<table class="w-full text-left text-body-sm">
+			<thead class="border-b border-soft-mist text-stone-gray">
+				<tr>
+					<th scope="col" class="px-4 py-3 font-emphasis">Document</th>
+					<th scope="col" class="px-4 py-3 font-emphasis">Status</th>
+					<th scope="col" class="px-4 py-3 font-emphasis">Added</th>
+					<th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-soft-mist">
+				for _, d := range v.Docs {
+					<tr>
+						<td class="px-4 py-3">
+							<a href={ templ.SafeURL("/knowledge/" + d.ID) } class="font-emphasis hover:underline">{ d.Title }</a>
+							<p class="text-caption text-stone-gray">{ d.Source } · <span class="tabular-nums">{ itoa(int(d.Chars)) }</span> characters</p>
+						</td>
+						<td class="px-4 py-3">
+							switch d.Status {
+								case "ready":
+									<span class="status status-ok">Ready</span>
+									<p class="text-caption text-stone-gray tabular-nums">{ itoa(int(d.Chunks)) } parts</p>
+								case "failed":
+									<span class="status status-down">Failed</span>
+									<p class="max-w-xs text-caption text-danger">{ d.Error }</p>
+								default:
+									<span class="badge">Indexing…</span>
+							}
+						</td>
+						<td class="whitespace-nowrap px-4 py-3 tabular-nums text-stone-gray">{ d.Added }</td>
+						<td class="px-4 py-3 text-right">
+							<form method="post" action={ templ.SafeURL("/knowledge/" + d.ID + "/delete") } hx-confirm={ "Remove \"" + d.Title + "\" from the knowledge base?" }>
+								<button type="submit" class="btn btn-ghost h-8 text-caption">Remove</button>
+							</form>
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}
+
+// KBDocView is one document's page.
+type KBDocView struct {
+	Row     KBDocRow
+	Content string
+}
+
+templ KBDocPage(v KBDocView) {
+	@AppLayout(v.Row.Title, NavKnowledge) {
+		<p class="mb-4 text-body-sm"><a href="/knowledge" class="link">← Knowledge base</a></p>
+		@PageHeader(v.Row.Title, v.Row.Source+" · added "+v.Row.Added)
+		<div class="card max-w-3xl p-6">
+			<pre class="whitespace-pre-wrap break-words font-sans text-body">{ v.Content }</pre>
+		</div>
+	}
+}
+
+// SourceView is a knowledge-base match shown in the playground.
+type SourceView struct {
+	Title   string
+	Snippet string
+	Score   string
+	Used    bool
+	Below   bool // under the relevance cut-off, not given to the model
+}
+
+// PlaygroundResult is the assistant's answer to a test question.
+type PlaygroundResult struct {
+	Question string
+	Answer   string
+	Handoff  bool
+	Reason   string
+	Sources  []SourceView
+	Error    string
+}
+
+templ PlaygroundPage(name string, ready int64) {
+	@AppLayout("Playground", NavKnowledge) {
+		<p class="mb-4 text-body-sm"><a href="/knowledge" class="link">← Knowledge base</a></p>
+		@PageHeader("Playground", "Ask what a customer might ask. Nothing is sent to customers, and nothing is saved.")
+		if ready == 0 {
+			<p class="mb-6 text-body-sm text-stone-gray">There are no ready documents yet, so every question will be handed over.</p>
+		}
+		<div class="grid max-w-5xl gap-6 lg:grid-cols-[1fr_1fr]">
+			<form class="card space-y-4 p-6" hx-post="/knowledge/playground" hx-target="#playground-result" hx-swap="innerHTML" hx-indicator="#playground-busy" hx-disabled-elt="find button">
+				<label class="label" for="question">A customer's question</label>
+				<textarea id="question" name="question" rows="3" required maxlength="1000" class="input h-auto py-2" placeholder="Berapa lama penghantaran ke Kuching?" data-enter-submits></textarea>
+				<div class="flex items-center gap-3">
+					<button type="submit" class="btn btn-primary">Ask { name }</button>
+					<span id="playground-busy" class="htmx-indicator text-body-sm text-stone-gray">Thinking…</span>
+				</div>
+				<p class="hint">Try both languages, a question the documents don't cover, and "can I talk to a person?".</p>
+			</form>
+			<section id="playground-result" aria-live="polite" class="min-h-40">
+				<div class="rounded-2xl border border-dashed border-soft-mist p-6 text-body-sm text-stone-gray">The answer, and the documents it used, appear here.</div>
+			</section>
+		</div>
+	}
+}
+
+templ PlaygroundAnswer(r PlaygroundResult) {
+	<div class="space-y-4">
+		if r.Error != "" {
+			<div class="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-body-sm text-danger" role="alert">{ r.Error }</div>
+		} else {
+			<div class="card p-5">
+				<p class="mb-3 text-body-sm text-stone-gray">
+					<span class="font-emphasis text-ink-charcoal">Question:</span> <span data-question>{ r.Question }</span>
+				</p>
+				<div class="flex flex-wrap items-center gap-2">
+					if r.Handoff {
+						<span class="status status-down">Hands over to a person</span>
+						<span class="text-body-sm text-stone-gray">· { r.Reason }</span>
+					} else {
+						<span class="status status-ok">Answers by itself</span>
+					}
+				</div>
+				<p class="mt-3 whitespace-pre-line rounded-2xl rounded-br-md bg-lilac-mist/60 px-4 py-3">{ r.Answer }</p>
+			</div>
+		}
+		if len(r.Sources) > 0 {
+			<div class="card p-5">
+				<h3 class="font-emphasis">What it found</h3>
+				<ul class="mt-3 space-y-3">
+					for _, s := range r.Sources {
+						<li class={ "rounded-lg border p-3 text-body-sm", templ.KV("border-royal-violet bg-lilac-mist/30", s.Used), templ.KV("border-soft-mist", !s.Used), templ.KV("opacity-60", s.Below) }>
+							<div class="flex justify-between gap-3">
+								<span class="font-emphasis">{ s.Title }</span>
+								<span class="shrink-0 tabular-nums text-stone-gray">
+									{ s.Score }
+									if s.Used {
+										· used
+									} else if s.Below {
+										· not relevant enough
+									}
+								</span>
+							</div>
+							<p class="mt-1 line-clamp-3 text-stone-gray">{ s.Snippet }</p>
+						</li>
+					}
+				</ul>
+			</div>
+		}
+	</div>
+}

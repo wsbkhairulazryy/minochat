@@ -39,3 +39,5 @@ sql:
             go_type:
               type: string
               pointer: true
+          - column: kb_chunks.embedding
+            go_type: string

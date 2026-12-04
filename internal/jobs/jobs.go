@@ -17,7 +17,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wsbkhairulazryy/minochat/internal/assistant"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/whatsapp"
@@ -32,6 +34,8 @@ type Deps struct {
 	Mailer        mail.Sender
 	Queries       store.Querier
 	Conversations *conversation.Service
+	Knowledge     *knowledge.Service
+	Assistant     *assistant.Service
 	// FastPoll checks for new jobs every 50 ms instead of every second (tests).
 	FastPoll bool
 }
@@ -46,6 +50,8 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 	river.AddWorker(workers, &WhatsAppWebhookWorker{Conversations: deps.Conversations})
 	river.AddWorker(workers, &SendWhatsAppWorker{Conversations: deps.Conversations})
 	river.AddWorker(workers, &DownloadMediaWorker{Conversations: deps.Conversations})
+	river.AddWorker(workers, &IndexDocumentWorker{Knowledge: deps.Knowledge})
+	river.AddWorker(workers, &BotReplyWorker{Assistant: deps.Assistant})
 
 	cfg := &river.Config{Logger: deps.Log, Workers: workers}
 	if deps.FastPoll {
@@ -253,5 +259,80 @@ func (q Queue) DownloadMedia(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, me
 // ProcessWhatsAppWebhook queues a webhook delivery.
 func (q Queue) ProcessWhatsAppWebhook(ctx context.Context, integrationID uuid.UUID, payload []byte) error {
 	_, err := q.Client.Insert(ctx, WhatsAppWebhookArgs{IntegrationID: integrationID, Payload: payload}, nil)
+	return err
+}
+
+// ---- AI assistant ----------------------------------------------------------------
+
+// IndexDocumentArgs is one knowledge-base document to embed.
+type IndexDocumentArgs struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	DocumentID     uuid.UUID `json:"document_id"`
+}
+
+// Kind names the job in the queue.
+func (IndexDocumentArgs) Kind() string { return "index_document" }
+
+// InsertOpts allows for the free tier's per-minute limits.
+func (IndexDocumentArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 8} }
+
+// IndexDocumentWorker embeds documents.
+type IndexDocumentWorker struct {
+	river.WorkerDefaults[IndexDocumentArgs]
+	Knowledge *knowledge.Service
+}
+
+// Work embeds the document.
+func (w *IndexDocumentWorker) Work(ctx context.Context, job *river.Job[IndexDocumentArgs]) error {
+	return w.Knowledge.Index(ctx, job.Args.OrganizationID, job.Args.DocumentID, job.Attempt >= job.MaxAttempts)
+}
+
+// NextRetry waits 15 s, 30 s, 60 s ... (the free tier's limits are per minute).
+func (w *IndexDocumentWorker) NextRetry(job *river.Job[IndexDocumentArgs]) time.Time {
+	return time.Now().Add(min(15*time.Second<<min(job.Attempt-1, 5), 10*time.Minute))
+}
+
+// BotReplyArgs asks the assistant to answer a customer's message.
+type BotReplyArgs struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	ConversationID uuid.UUID `json:"conversation_id"`
+	MessageID      int64     `json:"message_id"`
+}
+
+// Kind names the job in the queue.
+func (BotReplyArgs) Kind() string { return "bot_reply" }
+
+// InsertOpts: Gemini problems are handled inside (by handing over), so
+// retries are only for database trouble.
+func (BotReplyArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 3} }
+
+// BotReplyWorker runs the assistant.
+type BotReplyWorker struct {
+	river.WorkerDefaults[BotReplyArgs]
+	Assistant *assistant.Service
+}
+
+// Work answers the message.
+func (w *BotReplyWorker) Work(ctx context.Context, job *river.Job[BotReplyArgs]) error {
+	return w.Assistant.ReplyToConversation(ctx, job.Args.OrganizationID, job.Args.ConversationID, job.Args.MessageID)
+}
+
+// Timeout allows for Gemini's retries.
+func (w *BotReplyWorker) Timeout(*river.Job[BotReplyArgs]) time.Duration { return 2 * time.Minute }
+
+// BotDelay lets a customer finish typing several short messages before the
+// assistant answers them together.
+var BotDelay = 1500 * time.Millisecond
+
+// BotReply queues an answer to a customer's message, as part of tx.
+func (q Queue) BotReply(ctx context.Context, tx pgx.Tx, orgID, convID uuid.UUID, messageID int64) error {
+	_, err := q.Client.InsertTx(ctx, tx, BotReplyArgs{OrganizationID: orgID, ConversationID: convID, MessageID: messageID},
+		&river.InsertOpts{ScheduledAt: time.Now().Add(BotDelay)})
+	return err
+}
+
+// IndexDocument queues a knowledge-base document for embedding, as part of tx.
+func (q Queue) IndexDocument(ctx context.Context, tx pgx.Tx, orgID, docID uuid.UUID) error {
+	_, err := q.Client.InsertTx(ctx, tx, IndexDocumentArgs{OrganizationID: orgID, DocumentID: docID}, nil)
 	return err
 }

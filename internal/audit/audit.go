@@ -37,6 +37,9 @@ const (
 	IntegrationUpdated   = "integration.updated"
 	IntegrationEnabled   = "integration.enabled"
 	IntegrationDisabled  = "integration.disabled"
+	KnowledgeAdded       = "knowledge.added"
+	KnowledgeDeleted     = "knowledge.deleted"
+	AISettingsUpdated    = "ai.settings_updated"
 )
 
 // Labels are human-readable names for the actions.
@@ -66,6 +69,9 @@ var Labels = map[string]string{
 	IntegrationUpdated:   "Changed an integration",
 	IntegrationEnabled:   "Turned on an integration",
 	IntegrationDisabled:  "Turned off an integration",
+	KnowledgeAdded:       "Added to the knowledge base",
+	KnowledgeDeleted:     "Removed from the knowledge base",
+	AISettingsUpdated:    "Changed the AI assistant",
 }
 
 // Entry is one audit record.

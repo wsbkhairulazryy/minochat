@@ -65,6 +65,18 @@ Numbers ending in 000 can't receive messages, to try failed deliveries.
 
 See [docs/WHATSAPP.md](docs/WHATSAPP.md) for connecting a real number.
 
+### Trying the AI assistant
+
+1. Get a free Gemini API key at https://aistudio.google.com/apikey.
+2. **Settings → AI assistant**: paste the key and save (it's tested straight away).
+3. **Knowledge → Add sample content (fictional)**, or add your own FAQs and documents.
+4. **Knowledge → Try a question** to see answers and the documents they used.
+5. Back in **Settings → AI assistant**, switch it on for website chat and/or WhatsApp.
+
+New conversations are answered by the assistant (see the inbox's **AI** tab)
+until it hands over or an agent takes over. To check the real API from the
+command line: `GEMINI_LIVE=1 GEMINI_API_KEY=... go test -run Live ./internal/gemini/`.
+
 Run `make help` for every command.
 
 ## Dev services
@@ -100,6 +112,9 @@ internal/
   realtime/         live-update events (in memory, shared through Redis)
   integration/      connections to other services; secrets encrypted
   whatsapp/         Meta Graph API client and webhook format
+  gemini/           Gemini API client (answers and embeddings, with retries)
+  knowledge/        knowledge base: text extraction, chunking, search
+  assistant/        the AI assistant: prompt, guardrails, handover
   audit/            the audit log
   server/           router, sessions, middleware, HTTP handlers
   jobs/             background job workers
@@ -134,7 +149,7 @@ docs/               architecture and decisions
 - Real SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`); Mailgun values are in `.env.example`.
 - `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` for attachments.
 - A public HTTPS `BASE_URL`, so Meta can reach the WhatsApp webhook.
-- Outbound HTTPS to `graph.facebook.com` for WhatsApp.
+- Outbound HTTPS to `graph.facebook.com` for WhatsApp and `generativelanguage.googleapis.com` for Gemini.
 - Outbound HTTPS to `api.pwnedpasswords.com` for the breached-password check (or `BREACHED_PASSWORD_CHECK=false`).
 - `TRUST_PROXY_HEADERS=true` only behind your own reverse proxy or load balancer.
 - `EMBEDDED_WORKER=false`, with `app worker` running separately.

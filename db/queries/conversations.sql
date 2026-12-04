@@ -68,7 +68,8 @@ LEFT JOIN users u ON u.id = c.assignee_id
 WHERE c.id = $1 AND c.organization_id = $2;
 
 -- name: ListConversations :many
--- view is 'unassigned', 'mine' or 'all'. Customers waiting longest come first.
+-- view is 'unassigned', 'mine', 'bot' or 'all'. Customers waiting longest come first.
+-- Unassigned leaves out conversations the AI assistant is still answering.
 SELECT c.*,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
@@ -79,15 +80,17 @@ LEFT JOIN users u ON u.id = c.assignee_id
 WHERE c.organization_id = sqlc.arg(organization_id)
   AND c.status = sqlc.arg(status)
   AND (sqlc.arg(view)::text = 'all'
-       OR (sqlc.arg(view)::text = 'unassigned' AND c.assignee_id IS NULL)
+       OR (sqlc.arg(view)::text = 'unassigned' AND c.assignee_id IS NULL AND NOT c.bot_active)
+       OR (sqlc.arg(view)::text = 'bot' AND c.bot_active)
        OR (sqlc.arg(view)::text = 'mine' AND c.assignee_id = sqlc.arg(user_id)::uuid))
 ORDER BY (c.waiting_since IS NULL), c.waiting_since, c.last_message_at DESC
 LIMIT 200;
 
 -- name: CountInbox :one
-SELECT count(*) FILTER (WHERE assignee_id IS NULL)              AS unassigned,
-       count(*) FILTER (WHERE assignee_id = sqlc.arg(user_id)::uuid) AS mine,
-       count(*)                                                  AS all_open
+SELECT count(*) FILTER (WHERE assignee_id IS NULL AND NOT bot_active) AS unassigned,
+       count(*) FILTER (WHERE assignee_id = sqlc.arg(user_id)::uuid)   AS mine,
+       count(*) FILTER (WHERE bot_active)                             AS bot,
+       count(*)                                                       AS all_open
 FROM conversations
 WHERE organization_id = sqlc.arg(organization_id) AND status = 'open';
 
@@ -136,10 +139,11 @@ WHERE id = $1;
 -- name: CreateMessage :one
 INSERT INTO messages (organization_id, conversation_id, sender, sender_user_id, body,
                       external_id, delivery, media_kind, media_mime, media_filename,
-                      media_remote, template_name)
+                      media_remote, template_name, internal, ai_sources)
 VALUES ($1, $2, $3, $4, $5,
         sqlc.narg(external_id), sqlc.narg(delivery), sqlc.arg(media_kind), sqlc.arg(media_mime),
-        sqlc.arg(media_filename), sqlc.arg(media_remote), sqlc.arg(template_name))
+        sqlc.arg(media_filename), sqlc.arg(media_remote), sqlc.arg(template_name),
+        sqlc.arg(internal), coalesce(sqlc.narg(ai_sources)::jsonb, '[]'))
 ON CONFLICT (organization_id, external_id) WHERE external_id IS NOT NULL DO NOTHING
 RETURNING *;
 
@@ -198,3 +202,17 @@ SELECT external_id FROM contact_identities
 WHERE contact_id = $1 AND channel = $2
 ORDER BY created_at
 LIMIT 1;
+
+-- name: SetBotActive :exec
+UPDATE conversations SET bot_active = $2, handoff_reason = $3
+WHERE id = $1;
+
+-- name: RecordBotMessage :exec
+-- The assistant answered, so the customer isn't waiting for a person.
+UPDATE conversations
+SET last_message_at = now(), last_message_preview = $2, waiting_since = NULL
+WHERE id = $1;
+
+-- name: LatestContactMessageID :one
+SELECT coalesce(max(id), 0)::bigint FROM messages
+WHERE conversation_id = $1 AND sender = 'contact';

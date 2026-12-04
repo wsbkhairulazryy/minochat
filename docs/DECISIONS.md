@@ -2,6 +2,19 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 4 (5 December 2026)
+
+| Topic | Decision |
+|---|---|
+| AI provider | Google Gemini, **free tier only** (owner) |
+| Models | `gemini-3.5-flash-lite` for answers (Google retired `gemini-2.5-flash` for new users), `gemini-embedding-001` at 768 dimensions for search; both can be changed in Settings → AI assistant |
+| Knowledge for now | Fictional Mino.AI sample content (owner); clearly marked "(sample)" so it's easy to remove |
+| When the assistant answers | New conversations on the channels it's switched on for; off by default |
+| When it hands over | Not in the knowledge base, customer asks for a person, complaint, needs staff, attachment, or Gemini unavailable |
+| Relevance cut-off | Sources below 55 % similarity are not given to the model (tuned with real Gemini: related questions score about 60–70 %) |
+| Who manages knowledge | Admins and supervisors; only admins change the Gemini key and switch the assistant on |
+| Free-tier privacy | Google may use free-tier prompts to improve its products: fine for fictional data; review before real customer data |
+
 ## Phase 3 (4 December 2026)
 
 | Topic | Decision |

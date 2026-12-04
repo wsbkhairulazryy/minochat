@@ -127,14 +127,15 @@ func showsFlash(r *http.Request) bool {
 
 func viewerFor(u store.User) *templates.Viewer {
 	return &templates.Viewer{
-		Name:        u.Name,
-		Email:       u.Email,
-		RoleLabel:   auth.RoleLabel(u.Role),
-		CanUsers:    auth.Can(u.Role, auth.PermUsersView),
-		CanAudit:    auth.Can(u.Role, auth.PermAuditView),
-		CanSystem:   auth.Can(u.Role, auth.PermSystemView),
-		CanSettings: auth.Can(u.Role, auth.PermSettingsManage),
-		Must2FA:     u.TotpEnabledAt == nil,
+		Name:         u.Name,
+		Email:        u.Email,
+		RoleLabel:    auth.RoleLabel(u.Role),
+		CanUsers:     auth.Can(u.Role, auth.PermUsersView),
+		CanAudit:     auth.Can(u.Role, auth.PermAuditView),
+		CanSystem:    auth.Can(u.Role, auth.PermSystemView),
+		CanSettings:  auth.Can(u.Role, auth.PermSettingsManage),
+		CanKnowledge: auth.Can(u.Role, auth.PermKnowledge),
+		Must2FA:      u.TotpEnabledAt == nil,
 	}
 }
 

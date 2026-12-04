@@ -277,3 +277,44 @@ func orNone(s string) string {
 	}
 	return s
 }
+
+// AISettings is how the AI assistant behaves.
+type AISettings struct {
+	Webchat      bool
+	WhatsApp     bool
+	Name         string
+	Instructions string
+}
+
+// UpdateAI saves the assistant's settings.
+func (s *Service) UpdateAI(ctx context.Context, actor store.User, current store.Organization, in AISettings) (store.Organization, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	in.Instructions = strings.TrimSpace(in.Instructions)
+	if n := utf8.RuneCountInString(in.Name); n == 0 || n > 40 {
+		return current, &auth.FieldError{Field: "ai_name", Message: "Give the assistant a name of up to 40 characters."}
+	}
+	if utf8.RuneCountInString(in.Instructions) > 1500 {
+		return current, &auth.FieldError{Field: "ai_instructions", Message: "Keep the guidance under 1,500 characters."}
+	}
+	var updated store.Organization
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		var err error
+		if updated, err = q.UpdateAISettings(ctx, store.UpdateAISettingsParams{
+			ID: current.ID, AiWebchat: in.Webchat, AiWhatsapp: in.WhatsApp, AiName: in.Name, AiInstructions: in.Instructions,
+		}); err != nil {
+			return err
+		}
+		onOff := func(b bool) string {
+			if b {
+				return "on"
+			}
+			return "off"
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			OrgID: current.ID, ActorID: &actor.ID, Action: audit.AISettingsUpdated,
+			Meta: map[string]any{"name": fmt.Sprintf("Website chat %s, WhatsApp %s", onOff(in.Webchat), onOff(in.WhatsApp))},
+		})
+	})
+	return updated, err
+}

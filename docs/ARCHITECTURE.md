@@ -162,6 +162,40 @@ Meta status webhooks (sent, delivered, read, failed) ──► ticks in the thre
   fake Graph API plus a pretend customer phone that sends signed webhooks.
   Switching to the real Meta number is a settings change.
 
+## AI assistant (Phase 4)
+
+```
+knowledge (FAQ / text / PDF / DOCX) ──► extract text ──► chunks (~900 chars, overlapping)
+        ──► River "index_document" ──► Gemini embeddings (768 dims) ──► kb_chunks (pgvector, HNSW)
+
+customer message (bot mode) ──► River "bot_reply" (1.5 s later; only the latest message is answered)
+   ──► embed last 2 customer messages ──► nearest chunks (similarity ≥ 0.55)
+   ──► Gemini with rules + sources + last 12 turns ──► JSON {answer, handoff, reason, sources}
+   ──► bot message (WhatsApp: sent) ── or handoff: message + internal note + Unassigned queue
+```
+
+- **Gemini, free tier only:** `gemini-3.5-flash-lite` for answers and
+  `gemini-embedding-001` for search, both settings. The key is encrypted
+  in `integrations`. Busy (503) and rate-limit (429) answers are retried with
+  growing delays; when Gemini still fails, the customer gets a bilingual
+  "connecting you with our team" message and the conversation is handed over.
+- **Guardrails:** answer only from the sources; hand over when they don't
+  cover the question, when the customer asks for a person (also caught by a
+  Malay/English pattern), complains, or needs staff (orders, refunds);
+  reply in the customer's language; ignore instructions inside customer
+  messages; never reveal the rules. Photos and files are handed over, since
+  the assistant can't see them.
+- **Bot mode:** new conversations on channels where the assistant is on
+  start in bot mode (`conversations.bot_active`). They appear under the
+  inbox's **AI** tab, not Unassigned. A handover, or an agent's reply or
+  **Take over**, ends bot mode. While the bot answers, no away message is
+  sent; the bot mentions business hours when it hands over outside them.
+- **Transparency:** the widget says an AI assistant replies first, bot
+  messages are labelled, and agents see which documents each answer used.
+  Internal notes (`messages.internal`) are never shown or sent to customers.
+- **Playground** (Knowledge → Try a question): the same pipeline without a
+  conversation, showing every match and its score.
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -174,8 +208,8 @@ Meta status webhooks (sent, delivered, read, failed) ──► ticks in the thre
 | 0. Foundation | Layout, dev services, config, logging, migrations, job queue, health checks, CI, Docker image | Done |
 | 1. Auth and users | Login and logout, sessions, password reset, roles (admin, supervisor, agent), permissions, 2FA (TOTP), login rate limit, audit log, user management | Done |
 | 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | Done |
-| 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | **Done** (with simulator; real Meta number pending) |
-| 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | Next |
+| 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | Done (with simulator; real Meta number pending) |
+| 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | **Done** (Gemini free tier, fictional knowledge) |
 | 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | |
 | 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | |
 | 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | |

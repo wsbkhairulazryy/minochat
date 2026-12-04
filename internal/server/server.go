@@ -14,9 +14,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/wsbkhairulazryy/minochat/internal/assistant"
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
+	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
@@ -63,6 +65,8 @@ type Deps struct {
 	Conversations *conversation.Service
 	Integrations  *integration.Service
 	Files         storage.Store
+	Knowledge     *knowledge.Service
+	Assistant     *assistant.Service
 	Hub           realtime.Hub
 	Limiter       ratelimit.Limiter
 	// BaseURL is this app's public address, used in the widget embed code.
@@ -163,6 +167,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/inbox/{id}/assign", s.handleAssign)
 			r.Post("/inbox/{id}/close", s.handleCloseConversation(true))
 			r.Post("/inbox/{id}/reopen", s.handleCloseConversation(false))
+			r.Post("/inbox/{id}/takeover", s.handleTakeOver)
 			r.Get("/inbox/{id}/composer", s.handleComposer)
 			r.Get("/inbox/{id}/composer/templates", s.handleComposer)
 			r.Get("/inbox/{id}/template-fields", s.handleTemplateFields)
@@ -193,11 +198,29 @@ func (s *Server) Routes() http.Handler {
 
 			r.With(s.require(auth.PermAuditView)).Get("/audit", s.handleAudit)
 
+			r.Group(func(r chi.Router) {
+				r.Use(s.require(auth.PermKnowledge))
+				r.Get("/knowledge", s.handleKnowledge)
+				r.Get("/knowledge/list", s.handleKnowledge)
+				r.Post("/knowledge/faq", s.handleKnowledgeFAQ)
+				r.Post("/knowledge/text", s.handleKnowledgeText)
+				r.Post("/knowledge/upload", s.handleKnowledgeUpload)
+				r.Post("/knowledge/samples", s.handleKnowledgeSamples)
+				r.Post("/knowledge/reindex", s.handleKnowledgeReindex)
+				r.Get("/knowledge/playground", s.handlePlayground)
+				r.Post("/knowledge/playground", s.handlePlaygroundAsk)
+				r.Get("/knowledge/{id}", s.handleKnowledgeDoc)
+				r.Post("/knowledge/{id}/delete", s.handleKnowledgeDelete)
+			})
+
 			r.With(s.require(auth.PermSettingsManage)).Get("/settings", s.handleSettingsForm)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings", s.handleSettings)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings/widget", s.handleWidgetSettings)
 			r.Group(func(r chi.Router) {
 				r.Use(s.require(auth.PermSettingsManage))
+				r.Get("/settings/ai", s.handleAISettings)
+				r.Post("/settings/ai/gemini", s.handleGeminiSave)
+				r.Post("/settings/ai/bot", s.handleAIBotSave)
 				r.Get("/settings/integrations", s.handleIntegrations)
 				r.Get("/settings/integrations/whatsapp/new", s.handleWhatsAppNew)
 				r.Post("/settings/integrations/whatsapp", s.handleWhatsAppSave)

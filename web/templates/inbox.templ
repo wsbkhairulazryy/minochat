@@ -4,6 +4,7 @@ package templates
 type InboxCounts struct {
 	Unassigned int64
 	Mine       int64
+	Bot        int64
 	AllOpen    int64
 }
 
@@ -18,6 +19,8 @@ type ConvRow struct {
 	Assignee   string
 	Channel    string
 	Selected   bool
+	Bot        bool   // the AI assistant is answering
+	HandedOver string // why the assistant handed over, while waiting
 }
 
 // MessageView is one message in a thread.
@@ -37,6 +40,10 @@ type MessageView struct {
 	MediaURL     string // empty while it's still downloading
 	MediaName    string
 	ConvID       string
+	// AI assistant
+	Bot      bool
+	Internal bool   // a note for agents only
+	Sources  string // "Based on: Shipping, returns and warranty"
 }
 
 // Option is one choice in a select.
@@ -83,6 +90,9 @@ type ConversationView struct {
 	// ChoseTemplates is set when the agent opened the form while free-form
 	// replies are still allowed.
 	ChoseTemplates bool
+	// The AI assistant is answering.
+	BotActive bool
+	BotName   string
 }
 
 // TemplateOption is an approved WhatsApp template.
@@ -158,6 +168,9 @@ templ ConversationList(v InboxView) {
 	<nav class="flex gap-1 overflow-x-auto border-b border-soft-mist px-3 py-3" aria-label="Inbox views">
 		@viewTab(v, "unassigned", "Unassigned", v.Counts.Unassigned)
 		@viewTab(v, "mine", "Mine", v.Counts.Mine)
+		if v.Counts.Bot > 0 || v.View == "bot" {
+			@viewTab(v, "bot", "AI", v.Counts.Bot)
+		}
 		@viewTab(v, "all", "All open", v.Counts.AllOpen)
 		@viewTab(v, "closed", "Closed", -1)
 	</nav>
@@ -177,8 +190,13 @@ templ ConversationList(v InboxView) {
 					</div>
 					<p class="mt-0.5 truncate text-body-sm text-stone-gray">{ c.Preview }</p>
 					<div class="mt-1.5 flex flex-wrap items-center gap-2 text-caption text-stone-gray">
-						if c.Waiting {
+						if c.Bot {
+							<span class="badge">AI answering</span>
+						} else if c.Waiting {
 							<span class="status status-down">Waiting { c.WaitingFor }</span>
+						}
+						if c.HandedOver != "" {
+							<span>Handed over: { c.HandedOver }</span>
 						}
 						if c.Assignee != "" {
 							<span>{ c.Assignee }</span>
@@ -201,6 +219,8 @@ func emptyListText(view string) string {
 		return "No open conversations are assigned to you."
 	case "closed":
 		return "No closed conversations yet."
+	case "bot":
+		return "The AI assistant isn't answering anyone right now."
 	}
 	return "No open conversations."
 }
@@ -281,7 +301,13 @@ templ ConversationHeader(view string, c ConversationView) {
 			}
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
-			if c.CanAssignOthers {
+			if c.BotActive && !c.Closed {
+				<span class="badge">{ c.BotName } (AI) is answering</span>
+				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/takeover") }>
+					<input type="hidden" name="view" value={ view }/>
+					<button type="submit" class="btn btn-secondary h-9">Take over</button>
+				</form>
+			} else if c.CanAssignOthers {
 				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") } class="flex items-center gap-2">
 					<input type="hidden" name="view" value={ view }/>
 					<label for="assignee" class="sr-only">Assigned to</label>
@@ -332,7 +358,12 @@ func closeAction(closed bool) string {
 templ Thread(msgs []MessageView, forCustomer bool) {
 	<ol class="mx-auto flex max-w-3xl flex-col gap-3">
 		for _, m := range msgs {
-			if m.Sender == "system" {
+			if m.Internal {
+				<li class="mx-auto max-w-[90%] rounded-lg border border-dashed border-royal-violet/50 px-3 py-2 text-center text-body-sm text-stone-gray">
+					<p><span class="font-emphasis text-ink-charcoal">Note for agents:</span> { m.Body }</p>
+					<p class="mt-0.5 text-caption">{ m.Time }</p>
+				</li>
+			} else if m.Sender == "system" {
 				<li class="mx-auto max-w-[90%] rounded-lg border border-soft-mist bg-paper-white px-3 py-2 text-center text-body-sm text-stone-gray">
 					<p class="whitespace-pre-line">{ m.Body }</p>
 					<p class="mt-1 flex items-center justify-center gap-1.5 text-caption">
@@ -340,7 +371,18 @@ templ Thread(msgs []MessageView, forCustomer bool) {
 						@deliveryMark(m)
 					</p>
 				</li>
-			} else if (m.Sender == "agent") != forCustomer {
+			} else if m.Bot && !forCustomer {
+				<li class="ml-auto max-w-[80%]">
+					<div class="whitespace-pre-line break-words rounded-2xl rounded-br-md border border-royal-violet/30 bg-lilac-mist/60 px-4 py-2.5">{ m.Body }</div>
+					<p class="mt-1 flex items-center justify-end gap-1.5 text-caption text-stone-gray">
+						{ m.Author } · { m.Time }
+						@deliveryMark(m)
+					</p>
+					if m.Sources != "" {
+						<p class="mt-0.5 text-right text-caption text-stone-gray">{ m.Sources }</p>
+					}
+				</li>
+			} else if (m.Sender == "agent" || m.Bot) != forCustomer {
 				<li class="ml-auto max-w-[80%]">
 					<div class="whitespace-pre-line break-words rounded-2xl rounded-br-md bg-midnight-wine px-4 py-2.5 text-paper-white">
 						if m.Template != "" {

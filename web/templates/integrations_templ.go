@@ -193,7 +193,7 @@ func IntegrationsPage(rows []IntegrationRow, simulator bool) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<div class=\"card p-5 opacity-70\"><p class=\"text-label font-emphasis\">Google Gemini</p><p class=\"text-body-sm text-stone-gray\">The AI assistant connects here in Phase 4.</p></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<a href=\"/settings/ai\" class=\"card block p-5 hover:border-ink-charcoal/30\"><p class=\"text-label font-emphasis\">Google Gemini</p><p class=\"text-body-sm text-stone-gray\">Powers the AI assistant. Set it up under Settings → AI assistant.</p></a> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

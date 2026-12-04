@@ -249,3 +249,112 @@ func Mask(secret string) string {
 	}
 	return "••••••••" + secret[len(secret)-4:]
 }
+
+// ---- Gemini ------------------------------------------------------------------
+
+// GeminiConfig is the non-secret part of the Gemini connection.
+type GeminiConfig struct {
+	ChatModel  string `json:"chat_model"`
+	EmbedModel string `json:"embed_model"`
+	APIBase    string `json:"api_base,omitempty"` // tests only
+}
+
+// Gemini is a usable Gemini connection.
+type Gemini struct {
+	ID        uuid.UUID
+	Status    store.IntegrationStatus
+	LastError string
+	Config    GeminiConfig
+	APIKey    string
+}
+
+// GeminiFor returns the organization's Gemini connection.
+func (s *Service) GeminiFor(ctx context.Context, orgID uuid.UUID) (Gemini, error) {
+	row, err := store.New(s.pool).GetGeminiIntegration(ctx, orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Gemini{}, ErrNotFound
+	}
+	if err != nil {
+		return Gemini{}, err
+	}
+	g := Gemini{ID: row.ID, Status: row.Status, LastError: row.LastError}
+	if err := json.Unmarshal(row.Config, &g.Config); err != nil {
+		return g, err
+	}
+	if len(row.SecretsEnc) > 0 {
+		plain, err := s.box.Open(row.SecretsEnc)
+		if err != nil {
+			return g, errors.New("integration: can't decrypt the Gemini key (was APP_SECRET_KEY changed?)")
+		}
+		var sec struct {
+			APIKey string `json:"api_key"`
+		}
+		if err := json.Unmarshal(plain, &sec); err != nil {
+			return g, err
+		}
+		g.APIKey = sec.APIKey
+	}
+	return g, nil
+}
+
+var modelName = regexp.MustCompile(`^[a-z0-9][a-z0-9.\-]{2,60}$`)
+
+// SaveGemini creates or updates the Gemini connection. An empty key keeps
+// the saved one.
+func (s *Service) SaveGemini(ctx context.Context, actor store.User, cfg GeminiConfig, apiKey string) (Gemini, error) {
+	apiKey = strings.TrimSpace(apiKey)
+	cfg.ChatModel, cfg.EmbedModel = strings.TrimSpace(cfg.ChatModel), strings.TrimSpace(cfg.EmbedModel)
+	if !modelName.MatchString(cfg.ChatModel) {
+		return Gemini{}, &auth.FieldError{Field: "chat_model", Message: "Use a model name like gemini-3.5-flash-lite."}
+	}
+	if !modelName.MatchString(cfg.EmbedModel) {
+		return Gemini{}, &auth.FieldError{Field: "embed_model", Message: "Use a model name like gemini-embedding-001."}
+	}
+	cur, err := s.GeminiFor(ctx, actor.OrganizationID)
+	creating := errors.Is(err, ErrNotFound)
+	if err != nil && !creating {
+		return Gemini{}, err
+	}
+	if apiKey == "" {
+		if creating {
+			return Gemini{}, &auth.FieldError{Field: "api_key", Message: "Paste your Gemini API key from aistudio.google.com/apikey."}
+		}
+		apiKey = cur.APIKey
+	}
+	if cfg.APIBase == "" {
+		cfg.APIBase = cur.Config.APIBase
+	}
+	conf, _ := json.Marshal(cfg)
+	plain, _ := json.Marshal(map[string]string{"api_key": apiKey})
+	sealed := s.box.Seal(plain)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		var row store.Integration
+		var err error
+		action := "integration.created"
+		if creating {
+			row, err = q.CreateIntegration(ctx, store.CreateIntegrationParams{
+				OrganizationID: actor.OrganizationID, Kind: store.IntegrationKindGemini, Name: "Google Gemini",
+				Config: conf, SecretsEnc: sealed,
+			})
+		} else {
+			action = "integration.updated"
+			row, err = q.UpdateIntegration(ctx, store.UpdateIntegrationParams{ID: cur.ID, Name: "Google Gemini", Config: conf, SecretsEnc: sealed})
+		}
+		if err != nil {
+			return err
+		}
+		meta := map[string]any{"kind": "gemini", "name": "Google Gemini", "models": cfg.ChatModel + ", " + cfg.EmbedModel}
+		if apiKey != cur.APIKey {
+			meta["secrets_changed"] = "API key"
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			OrgID: actor.OrganizationID, ActorID: &actor.ID, Action: action,
+			TargetType: "integration", TargetID: row.ID.String(), Meta: meta,
+		})
+	})
+	if err != nil {
+		return Gemini{}, err
+	}
+	return s.GeminiFor(ctx, actor.OrganizationID)
+}

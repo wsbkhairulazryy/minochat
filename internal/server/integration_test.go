@@ -28,10 +28,12 @@ import (
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 
+	"github.com/wsbkhairulazryy/minochat/internal/assistant"
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
+	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/database"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
@@ -184,11 +186,18 @@ func newEnv(t *testing.T) *env {
 	integ := integration.NewService(pool, box)
 	files := storage.NewMemory()
 	convs := conversation.NewService(pool, conversation.Options{Hub: hub, Integrations: integ, Files: files, Now: clk.now})
-	jc, err := jobs.NewClient(pool, jobs.Deps{Log: log, Queries: store.New(pool), Conversations: convs, FastPoll: true}, true)
+	kb := knowledge.NewService(pool, integ, nil)
+	kb.RetryBackoff = 20 * time.Millisecond
+	bot := assistant.NewService(pool, kb, convs, log, clk.now)
+	jobs.BotDelay = 100 * time.Millisecond
+	jc, err := jobs.NewClient(pool, jobs.Deps{
+		Log: log, Queries: store.New(pool), Conversations: convs, Knowledge: kb, Assistant: bot, FastPoll: true,
+	}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	convs.SetQueue(jobs.Queue{Client: jc})
+	kb.SetQueue(jobs.Queue{Client: jc})
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	if err := jc.Start(jobsCtx); err != nil {
 		t.Fatal(err)
@@ -206,6 +215,8 @@ func newEnv(t *testing.T) *env {
 		Conversations: convs,
 		Integrations:  integ,
 		Files:         files,
+		Knowledge:     kb,
+		Assistant:     bot,
 		Hub:           hub,
 		Limiter:       ratelimit.NewMemory(),
 		BaseURL:       ts.URL,

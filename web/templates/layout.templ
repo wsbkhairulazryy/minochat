@@ -62,6 +62,9 @@ templ AppShell(title string, active Nav, wide bool) {
 						if v.CanSystem {
 							@navLink("/status", "System status", active == NavStatus)
 						}
+						if v.CanKnowledge {
+							@navLink("/knowledge", "Knowledge", active == NavKnowledge)
+						}
 						if v.CanSettings {
 							@navLink("/settings", "Settings", active == NavSettings)
 						}

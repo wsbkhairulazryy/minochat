@@ -16,6 +16,7 @@ type Querier interface {
 	CloseConversation(ctx context.Context, id uuid.UUID) error
 	CountActiveAdmins(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountInbox(ctx context.Context, arg CountInboxParams) (CountInboxRow, error)
+	CountKBDocuments(ctx context.Context, organizationID uuid.UUID) (CountKBDocumentsRow, error)
 	CountUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
@@ -23,6 +24,9 @@ type Querier interface {
 	CreateContactIdentity(ctx context.Context, arg CreateContactIdentityParams) error
 	CreateConversation(ctx context.Context, arg CreateConversationParams) (Conversation, error)
 	CreateIntegration(ctx context.Context, arg CreateIntegrationParams) (Integration, error)
+	// embedding is pgvector text, like "[0.1,0.2,...]".
+	CreateKBChunk(ctx context.Context, arg CreateKBChunkParams) error
+	CreateKBDocument(ctx context.Context, arg CreateKBDocumentParams) (KbDocument, error)
 	// ---- messages ---------------------------------------------------------------
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
@@ -30,6 +34,8 @@ type Querier interface {
 	CreateRecoveryCode(ctx context.Context, arg CreateRecoveryCodeParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error)
+	DeleteKBChunks(ctx context.Context, documentID uuid.UUID) error
+	DeleteKBDocument(ctx context.Context, arg DeleteKBDocumentParams) (int64, error)
 	// Keeps 30 days of history for the record, then removes rows.
 	DeleteOldUserSessions(ctx context.Context) (int64, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
@@ -42,9 +48,11 @@ type Querier interface {
 	// How to reach a contact on a channel (the WhatsApp number, for example).
 	GetContactIdentity(ctx context.Context, arg GetContactIdentityParams) (string, error)
 	GetConversation(ctx context.Context, arg GetConversationParams) (GetConversationRow, error)
+	GetGeminiIntegration(ctx context.Context, organizationID uuid.UUID) (Integration, error)
 	GetIntegration(ctx context.Context, arg GetIntegrationParams) (Integration, error)
 	// For webhooks, which arrive without a logged-in user.
 	GetIntegrationByID(ctx context.Context, id uuid.UUID) (Integration, error)
+	GetKBDocument(ctx context.Context, arg GetKBDocumentParams) (KbDocument, error)
 	// ---- conversations ----------------------------------------------------------
 	GetLatestConversationForContact(ctx context.Context, arg GetLatestConversationForContactParams) (Conversation, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
@@ -56,18 +64,22 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserInOrganization(ctx context.Context, arg GetUserInOrganizationParams) (User, error)
+	LatestContactMessageID(ctx context.Context, conversationID uuid.UUID) (int64, error)
 	// Newest first. Pass before_id = 0 for the first page.
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	ListContactConversations(ctx context.Context, contactID uuid.UUID) ([]Conversation, error)
 	// Newest activity first; search matches name or email.
 	ListContacts(ctx context.Context, arg ListContactsParams) ([]ListContactsRow, error)
-	// view is 'unassigned', 'mine' or 'all'. Customers waiting longest come first.
+	// view is 'unassigned', 'mine', 'bot' or 'all'. Customers waiting longest come first.
+	// Unassigned leaves out conversations the AI assistant is still answering.
 	ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error)
 	ListIntegrations(ctx context.Context, organizationID uuid.UUID) ([]Integration, error)
+	ListKBDocuments(ctx context.Context, organizationID uuid.UUID) ([]ListKBDocumentsRow, error)
 	ListLiveUserSessions(ctx context.Context, userID uuid.UUID) ([]UserSession, error)
 	// The newest 200 messages, oldest first.
 	ListMessages(ctx context.Context, conversationID uuid.UUID) ([]ListMessagesRow, error)
 	ListUsersByOrganization(ctx context.Context, organizationID uuid.UUID) ([]User, error)
+	MarkAllKBDocumentsProcessing(ctx context.Context, organizationID uuid.UUID) ([]uuid.UUID, error)
 	MarkMessageFailed(ctx context.Context, arg MarkMessageFailedParams) error
 	MarkMessagePending(ctx context.Context, id int64) error
 	MarkMessageSent(ctx context.Context, arg MarkMessageSentParams) error
@@ -76,6 +88,8 @@ type Querier interface {
 	// Automatic replies don't replace the customer's words as the preview.
 	// sent_at comes from the app's clock, which also decides when to repeat it.
 	RecordAutoReply(ctx context.Context, arg RecordAutoReplyParams) error
+	// The assistant answered, so the customer isn't waiting for a person.
+	RecordBotMessage(ctx context.Context, arg RecordBotMessageParams) error
 	// sent_at (the app's clock) starts WhatsApp's 24-hour reply window.
 	RecordContactMessage(ctx context.Context, arg RecordContactMessageParams) error
 	// Same password, stronger hash settings: sessions stay valid.
@@ -85,9 +99,13 @@ type Querier interface {
 	// Invalidates every unused link for a user.
 	RevokePasswordTokens(ctx context.Context, userID uuid.UUID) error
 	RevokeUserSession(ctx context.Context, arg RevokeUserSessionParams) (int64, error)
+	// The chunks closest in meaning to the query, with their document titles.
+	SearchKB(ctx context.Context, arg SearchKBParams) ([]SearchKBRow, error)
+	SetBotActive(ctx context.Context, arg SetBotActiveParams) error
 	SetContactPhone(ctx context.Context, arg SetContactPhoneParams) error
 	SetConversationAssignee(ctx context.Context, arg SetConversationAssigneeParams) error
 	SetIntegrationStatus(ctx context.Context, arg SetIntegrationStatusParams) error
+	SetKBDocumentStatus(ctx context.Context, arg SetKBDocumentStatusParams) error
 	SetMessageMedia(ctx context.Context, arg SetMessageMediaParams) error
 	// Also ends every existing session for the user.
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
@@ -96,6 +114,7 @@ type Querier interface {
 	TouchUserLogin(ctx context.Context, id uuid.UUID) error
 	// Updates "last active" at most every 5 minutes, to keep writes low.
 	TouchUserSession(ctx context.Context, arg TouchUserSessionParams) error
+	UpdateAISettings(ctx context.Context, arg UpdateAISettingsParams) (Organization, error)
 	UpdateContactDetails(ctx context.Context, arg UpdateContactDetailsParams) (Contact, error)
 	// Statuses can arrive out of order; never move backwards (read -> delivered).
 	UpdateDeliveryByExternalID(ctx context.Context, arg UpdateDeliveryByExternalIDParams) (uuid.UUID, error)

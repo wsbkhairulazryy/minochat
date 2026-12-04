@@ -47,6 +47,7 @@ type Queue interface {
 	SendWhatsApp(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, messageID int64, tmpl *whatsapp.TemplateSend) error
 	DownloadMedia(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, messageID int64) error
 	ProcessWhatsAppWebhook(ctx context.Context, integrationID uuid.UUID, payload []byte) error
+	BotReply(ctx context.Context, tx pgx.Tx, orgID, convID uuid.UUID, messageID int64) error
 }
 
 // Service implements the rules.
@@ -280,6 +281,12 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 			conv, err = q.CreateConversation(ctx, store.CreateConversationParams{
 				OrganizationID: o.ID, ContactID: contact.ID, Channel: in.Channel, IntegrationID: in.IntegrationID,
 			})
+			// The AI assistant answers new conversations first, if it's on.
+			if err == nil && s.botEnabled(ctx, o, in.Channel) {
+				if err = q.SetBotActive(ctx, store.SetBotActiveParams{ID: conv.ID, BotActive: true}); err == nil {
+					conv.BotActive = true
+				}
+			}
 		}
 		if err != nil {
 			return err
@@ -310,6 +317,11 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 			return err
 		}
 
+		if conv.BotActive {
+			// The assistant answers; it mentions business hours itself if
+			// it hands over to a person.
+			return s.queue.BotReply(ctx, tx, o.ID, conv.ID, msg.ID)
+		}
 		if !org.IsOpen(o, now) && (conv.LastAutoReplyAt == nil || now.Sub(*conv.LastAutoReplyAt) > autoReplyGap) {
 			if err := s.sendAway(ctx, tx, o, conv, now); err != nil {
 				return err
@@ -434,14 +446,19 @@ func (s *Service) Reply(ctx context.Context, agent store.User, id uuid.UUID, bod
 				return err
 			}
 		}
+		if c.BotActive { // a person replied, so the assistant steps back
+			if err := q.SetBotActive(ctx, store.SetBotActiveParams{ID: id, HandoffReason: "agent_took_over"}); err != nil {
+				return err
+			}
+		}
 		return q.RecordAgentMessage(ctx, store.RecordAgentMessageParams{ID: id, LastMessagePreview: preview(body), UserID: agent.ID})
 	})
 	if err != nil {
 		return err
 	}
 	s.publishChange(ctx, c, realtime.EventMessage)
-	if c.AssigneeID == nil {
-		// Replying assigned it to this agent.
+	if c.AssigneeID == nil || c.BotActive {
+		// Replying assigned it to this agent, or took it over from the assistant.
 		s.publishChange(ctx, c, realtime.EventConversation)
 	}
 	return nil
@@ -515,7 +532,7 @@ func (s *Service) publishChange(ctx context.Context, c store.GetConversationRow,
 func (s *Service) List(ctx context.Context, agent store.User, view string) ([]store.ListConversationsRow, error) {
 	status, v := store.ConversationStatusOpen, view
 	switch view {
-	case "unassigned", "mine", "all":
+	case "unassigned", "mine", "all", "bot":
 	case "closed":
 		status, v = store.ConversationStatusClosed, "all"
 	default:

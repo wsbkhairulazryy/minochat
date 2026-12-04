@@ -23,10 +23,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/wsbkhairulazryy/minochat/internal/assistant"
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
+	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/cache"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/config"
@@ -116,6 +118,8 @@ type app struct {
 	limit ratelimit.Limiter
 	integ *integration.Service
 	files *storage.S3
+	kb    *knowledge.Service
+	bot   *assistant.Service
 }
 
 func (a *app) close() {
@@ -150,17 +154,21 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 	a.integ = integration.NewService(pool, box)
 	a.hub = realtime.NewRedis(a.rdb, log)
 	a.convs = conversation.NewService(pool, conversation.Options{Hub: a.hub, Integrations: a.integ, Files: a.files})
+	a.kb = knowledge.NewService(pool, a.integ, nil)
+	a.bot = assistant.NewService(pool, a.kb, a.convs, log, nil)
 
 	mailer := mail.SMTP{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort,
 		Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
 		From: cfg.MailFrom, FromName: cfg.MailFromName,
 	}
-	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer, Queries: store.New(pool), Conversations: a.convs}, work); err != nil {
+	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer, Queries: store.New(pool), Conversations: a.convs,
+		Knowledge: a.kb, Assistant: a.bot}, work); err != nil {
 		a.close()
 		return nil, fmt.Errorf("job client: %w", err)
 	}
 	a.convs.SetQueue(jobs.Queue{Client: a.jobs})
+	a.kb.SetQueue(jobs.Queue{Client: a.jobs})
 	a.limit = ratelimit.NewRedis(a.rdb)
 
 	var breach auth.BreachChecker
@@ -219,6 +227,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Conversations: a.convs,
 		Integrations:  a.integ,
 		Files:         a.files,
+		Knowledge:     a.kb,
+		Assistant:     a.bot,
 		Hub:           a.hub,
 		Limiter:       a.limit,
 		BaseURL:       cfg.BaseURL,

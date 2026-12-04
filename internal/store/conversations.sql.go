@@ -23,9 +23,10 @@ func (q *Queries) CloseConversation(ctx context.Context, id uuid.UUID) error {
 }
 
 const countInbox = `-- name: CountInbox :one
-SELECT count(*) FILTER (WHERE assignee_id IS NULL)              AS unassigned,
-       count(*) FILTER (WHERE assignee_id = $1::uuid) AS mine,
-       count(*)                                                  AS all_open
+SELECT count(*) FILTER (WHERE assignee_id IS NULL AND NOT bot_active) AS unassigned,
+       count(*) FILTER (WHERE assignee_id = $1::uuid)   AS mine,
+       count(*) FILTER (WHERE bot_active)                             AS bot,
+       count(*)                                                       AS all_open
 FROM conversations
 WHERE organization_id = $2 AND status = 'open'
 `
@@ -38,13 +39,19 @@ type CountInboxParams struct {
 type CountInboxRow struct {
 	Unassigned int64 `json:"unassigned"`
 	Mine       int64 `json:"mine"`
+	Bot        int64 `json:"bot"`
 	AllOpen    int64 `json:"all_open"`
 }
 
 func (q *Queries) CountInbox(ctx context.Context, arg CountInboxParams) (CountInboxRow, error) {
 	row := q.db.QueryRow(ctx, countInbox, arg.UserID, arg.OrganizationID)
 	var i CountInboxRow
-	err := row.Scan(&i.Unassigned, &i.Mine, &i.AllOpen)
+	err := row.Scan(
+		&i.Unassigned,
+		&i.Mine,
+		&i.Bot,
+		&i.AllOpen,
+	)
 	return i, err
 }
 
@@ -107,7 +114,7 @@ func (q *Queries) CreateContactIdentity(ctx context.Context, arg CreateContactId
 const createConversation = `-- name: CreateConversation :one
 INSERT INTO conversations (organization_id, contact_id, channel, integration_id)
 VALUES ($1, $2, $3, $4)
-RETURNING id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at
+RETURNING id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason
 `
 
 type CreateConversationParams struct {
@@ -141,6 +148,8 @@ func (q *Queries) CreateConversation(ctx context.Context, arg CreateConversation
 		&i.UpdatedAt,
 		&i.IntegrationID,
 		&i.LastContactMessageAt,
+		&i.BotActive,
+		&i.HandoffReason,
 	)
 	return i, err
 }
@@ -149,12 +158,13 @@ const createMessage = `-- name: CreateMessage :one
 
 INSERT INTO messages (organization_id, conversation_id, sender, sender_user_id, body,
                       external_id, delivery, media_kind, media_mime, media_filename,
-                      media_remote, template_name)
+                      media_remote, template_name, internal, ai_sources)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8, $9,
-        $10, $11, $12)
+        $10, $11, $12,
+        $13, coalesce($14::jsonb, '[]'))
 ON CONFLICT (organization_id, external_id) WHERE external_id IS NOT NULL DO NOTHING
-RETURNING id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name
+RETURNING id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name, internal, ai_sources
 `
 
 type CreateMessageParams struct {
@@ -170,6 +180,8 @@ type CreateMessageParams struct {
 	MediaFilename  string             `json:"media_filename"`
 	MediaRemote    string             `json:"media_remote"`
 	TemplateName   string             `json:"template_name"`
+	Internal       bool               `json:"internal"`
+	AiSources      []byte             `json:"ai_sources"`
 }
 
 // ---- messages ---------------------------------------------------------------
@@ -187,6 +199,8 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) (M
 		arg.MediaFilename,
 		arg.MediaRemote,
 		arg.TemplateName,
+		arg.Internal,
+		arg.AiSources,
 	)
 	var i Message
 	err := row.Scan(
@@ -206,6 +220,8 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) (M
 		&i.MediaKey,
 		&i.MediaRemote,
 		&i.TemplateName,
+		&i.Internal,
+		&i.AiSources,
 	)
 	return i, err
 }
@@ -287,7 +303,7 @@ func (q *Queries) GetContactIdentity(ctx context.Context, arg GetContactIdentity
 }
 
 const getConversation = `-- name: GetConversation :one
-SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at,
+SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
        coalesce(ct.phone, '')::text AS contact_phone,
@@ -319,6 +335,8 @@ type GetConversationRow struct {
 	UpdatedAt            time.Time          `json:"updated_at"`
 	IntegrationID        *uuid.UUID         `json:"integration_id"`
 	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
+	BotActive            bool               `json:"bot_active"`
+	HandoffReason        string             `json:"handoff_reason"`
 	ContactName          string             `json:"contact_name"`
 	ContactEmail         string             `json:"contact_email"`
 	ContactPhone         string             `json:"contact_phone"`
@@ -344,6 +362,8 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 		&i.UpdatedAt,
 		&i.IntegrationID,
 		&i.LastContactMessageAt,
+		&i.BotActive,
+		&i.HandoffReason,
 		&i.ContactName,
 		&i.ContactEmail,
 		&i.ContactPhone,
@@ -354,7 +374,7 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 
 const getLatestConversationForContact = `-- name: GetLatestConversationForContact :one
 
-SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at FROM conversations
+SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason FROM conversations
 WHERE contact_id = $1 AND channel = $2
 ORDER BY created_at DESC
 LIMIT 1
@@ -385,12 +405,14 @@ func (q *Queries) GetLatestConversationForContact(ctx context.Context, arg GetLa
 		&i.UpdatedAt,
 		&i.IntegrationID,
 		&i.LastContactMessageAt,
+		&i.BotActive,
+		&i.HandoffReason,
 	)
 	return i, err
 }
 
 const getMessage = `-- name: GetMessage :one
-SELECT id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name FROM messages
+SELECT id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name, internal, ai_sources FROM messages
 WHERE id = $1 AND organization_id = $2
 `
 
@@ -419,12 +441,26 @@ func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (Message
 		&i.MediaKey,
 		&i.MediaRemote,
 		&i.TemplateName,
+		&i.Internal,
+		&i.AiSources,
 	)
 	return i, err
 }
 
+const latestContactMessageID = `-- name: LatestContactMessageID :one
+SELECT coalesce(max(id), 0)::bigint FROM messages
+WHERE conversation_id = $1 AND sender = 'contact'
+`
+
+func (q *Queries) LatestContactMessageID(ctx context.Context, conversationID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, latestContactMessageID, conversationID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listContactConversations = `-- name: ListContactConversations :many
-SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at FROM conversations
+SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason FROM conversations
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT 50
@@ -455,6 +491,8 @@ func (q *Queries) ListContactConversations(ctx context.Context, contactID uuid.U
 			&i.UpdatedAt,
 			&i.IntegrationID,
 			&i.LastContactMessageAt,
+			&i.BotActive,
+			&i.HandoffReason,
 		); err != nil {
 			return nil, err
 		}
@@ -527,7 +565,7 @@ func (q *Queries) ListContacts(ctx context.Context, arg ListContactsParams) ([]L
 }
 
 const listConversations = `-- name: ListConversations :many
-SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at,
+SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
        coalesce(u.name, '')::text   AS assignee_name
@@ -537,7 +575,8 @@ LEFT JOIN users u ON u.id = c.assignee_id
 WHERE c.organization_id = $1
   AND c.status = $2
   AND ($3::text = 'all'
-       OR ($3::text = 'unassigned' AND c.assignee_id IS NULL)
+       OR ($3::text = 'unassigned' AND c.assignee_id IS NULL AND NOT c.bot_active)
+       OR ($3::text = 'bot' AND c.bot_active)
        OR ($3::text = 'mine' AND c.assignee_id = $4::uuid))
 ORDER BY (c.waiting_since IS NULL), c.waiting_since, c.last_message_at DESC
 LIMIT 200
@@ -566,12 +605,15 @@ type ListConversationsRow struct {
 	UpdatedAt            time.Time          `json:"updated_at"`
 	IntegrationID        *uuid.UUID         `json:"integration_id"`
 	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
+	BotActive            bool               `json:"bot_active"`
+	HandoffReason        string             `json:"handoff_reason"`
 	ContactName          string             `json:"contact_name"`
 	ContactEmail         string             `json:"contact_email"`
 	AssigneeName         string             `json:"assignee_name"`
 }
 
-// view is 'unassigned', 'mine' or 'all'. Customers waiting longest come first.
+// view is 'unassigned', 'mine', 'bot' or 'all'. Customers waiting longest come first.
+// Unassigned leaves out conversations the AI assistant is still answering.
 func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error) {
 	rows, err := q.db.Query(ctx, listConversations,
 		arg.OrganizationID,
@@ -602,6 +644,8 @@ func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsPa
 			&i.UpdatedAt,
 			&i.IntegrationID,
 			&i.LastContactMessageAt,
+			&i.BotActive,
+			&i.HandoffReason,
 			&i.ContactName,
 			&i.ContactEmail,
 			&i.AssigneeName,
@@ -617,8 +661,8 @@ func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsPa
 }
 
 const listMessages = `-- name: ListMessages :many
-SELECT id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name, sender_name FROM (
-    SELECT m.id, m.organization_id, m.conversation_id, m.sender, m.sender_user_id, m.body, m.created_at, m.external_id, m.delivery, m.delivery_error, m.media_kind, m.media_mime, m.media_filename, m.media_key, m.media_remote, m.template_name, coalesce(u.name, '')::text AS sender_name
+SELECT id, organization_id, conversation_id, sender, sender_user_id, body, created_at, external_id, delivery, delivery_error, media_kind, media_mime, media_filename, media_key, media_remote, template_name, internal, ai_sources, sender_name FROM (
+    SELECT m.id, m.organization_id, m.conversation_id, m.sender, m.sender_user_id, m.body, m.created_at, m.external_id, m.delivery, m.delivery_error, m.media_kind, m.media_mime, m.media_filename, m.media_key, m.media_remote, m.template_name, m.internal, m.ai_sources, coalesce(u.name, '')::text AS sender_name
     FROM messages m
     LEFT JOIN users u ON u.id = m.sender_user_id
     WHERE m.conversation_id = $1
@@ -645,6 +689,8 @@ type ListMessagesRow struct {
 	MediaKey       string             `json:"media_key"`
 	MediaRemote    string             `json:"media_remote"`
 	TemplateName   string             `json:"template_name"`
+	Internal       bool               `json:"internal"`
+	AiSources      []byte             `json:"ai_sources"`
 	SenderName     string             `json:"sender_name"`
 }
 
@@ -675,6 +721,8 @@ func (q *Queries) ListMessages(ctx context.Context, conversationID uuid.UUID) ([
 			&i.MediaKey,
 			&i.MediaRemote,
 			&i.TemplateName,
+			&i.Internal,
+			&i.AiSources,
 			&i.SenderName,
 		); err != nil {
 			return nil, err
@@ -764,6 +812,23 @@ func (q *Queries) RecordAutoReply(ctx context.Context, arg RecordAutoReplyParams
 	return err
 }
 
+const recordBotMessage = `-- name: RecordBotMessage :exec
+UPDATE conversations
+SET last_message_at = now(), last_message_preview = $2, waiting_since = NULL
+WHERE id = $1
+`
+
+type RecordBotMessageParams struct {
+	ID                 uuid.UUID `json:"id"`
+	LastMessagePreview string    `json:"last_message_preview"`
+}
+
+// The assistant answered, so the customer isn't waiting for a person.
+func (q *Queries) RecordBotMessage(ctx context.Context, arg RecordBotMessageParams) error {
+	_, err := q.db.Exec(ctx, recordBotMessage, arg.ID, arg.LastMessagePreview)
+	return err
+}
+
 const recordContactMessage = `-- name: RecordContactMessage :exec
 UPDATE conversations
 SET last_message_at = now(), last_message_preview = $2,
@@ -791,6 +856,22 @@ WHERE id = $1
 
 func (q *Queries) ReopenConversation(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, reopenConversation, id)
+	return err
+}
+
+const setBotActive = `-- name: SetBotActive :exec
+UPDATE conversations SET bot_active = $2, handoff_reason = $3
+WHERE id = $1
+`
+
+type SetBotActiveParams struct {
+	ID            uuid.UUID `json:"id"`
+	BotActive     bool      `json:"bot_active"`
+	HandoffReason string    `json:"handoff_reason"`
+}
+
+func (q *Queries) SetBotActive(ctx context.Context, arg SetBotActiveParams) error {
+	_, err := q.db.Exec(ctx, setBotActive, arg.ID, arg.BotActive, arg.HandoffReason)
 	return err
 }
 
@@ -918,7 +999,7 @@ const updateWidgetSettings = `-- name: UpdateWidgetSettings :one
 
 UPDATE organizations SET widget_welcome = $2, widget_allowed_origins = $3
 WHERE id = $1
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions
 `
 
 type UpdateWidgetSettingsParams struct {
@@ -943,6 +1024,10 @@ func (q *Queries) UpdateWidgetSettings(ctx context.Context, arg UpdateWidgetSett
 		&i.BusinessCloseMinute,
 		&i.WidgetWelcome,
 		&i.WidgetAllowedOrigins,
+		&i.AiWebchat,
+		&i.AiWhatsapp,
+		&i.AiName,
+		&i.AiInstructions,
 	)
 	return i, err
 }

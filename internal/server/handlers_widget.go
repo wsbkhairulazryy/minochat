@@ -78,7 +78,19 @@ func (s *Server) handleWidgetPage(w http.ResponseWriter, r *http.Request) {
 		Base:    "/widget/" + o.Slug,
 		Open:    org.IsOpen(o, time.Now()),
 		Hours:   org.DescribeHours(org.FromStore(o)) + " (" + org.ZoneLabel(o.Timezone) + ")",
+		AIName:  s.widgetAIName(r.Context(), o),
 	}))
+}
+
+// widgetAIName is the assistant's name if it answers website chats.
+func (s *Server) widgetAIName(ctx context.Context, o store.Organization) string {
+	if !o.AiWebchat {
+		return ""
+	}
+	if _, err := s.Integrations.GeminiFor(ctx, o.ID); err != nil {
+		return ""
+	}
+	return o.AiName
 }
 
 func visitorToken(r *http.Request) (string, bool) {

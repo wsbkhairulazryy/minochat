@@ -226,12 +226,100 @@ func (ns NullIntegrationStatus) Value() (driver.Value, error) {
 	return string(ns.IntegrationStatus), nil
 }
 
+type KbSource string
+
+const (
+	KbSourceFaq  KbSource = "faq"
+	KbSourceText KbSource = "text"
+	KbSourcePdf  KbSource = "pdf"
+	KbSourceDocx KbSource = "docx"
+)
+
+func (e *KbSource) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = KbSource(s)
+	case string:
+		*e = KbSource(s)
+	default:
+		return fmt.Errorf("unsupported scan type for KbSource: %T", src)
+	}
+	return nil
+}
+
+type NullKbSource struct {
+	KbSource KbSource `json:"kb_source"`
+	Valid    bool     `json:"valid"` // Valid is true if KbSource is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullKbSource) Scan(value interface{}) error {
+	if value == nil {
+		ns.KbSource, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.KbSource.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullKbSource) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.KbSource), nil
+}
+
+type KbStatus string
+
+const (
+	KbStatusProcessing KbStatus = "processing"
+	KbStatusReady      KbStatus = "ready"
+	KbStatusFailed     KbStatus = "failed"
+)
+
+func (e *KbStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = KbStatus(s)
+	case string:
+		*e = KbStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for KbStatus: %T", src)
+	}
+	return nil
+}
+
+type NullKbStatus struct {
+	KbStatus KbStatus `json:"kb_status"`
+	Valid    bool     `json:"valid"` // Valid is true if KbStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullKbStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.KbStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.KbStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullKbStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.KbStatus), nil
+}
+
 type MessageSender string
 
 const (
 	MessageSenderContact MessageSender = "contact"
 	MessageSenderAgent   MessageSender = "agent"
 	MessageSenderSystem  MessageSender = "system"
+	MessageSenderBot     MessageSender = "bot"
 )
 
 func (e *MessageSender) Scan(src interface{}) error {
@@ -445,6 +533,8 @@ type Conversation struct {
 	UpdatedAt            time.Time          `json:"updated_at"`
 	IntegrationID        *uuid.UUID         `json:"integration_id"`
 	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
+	BotActive            bool               `json:"bot_active"`
+	HandoffReason        string             `json:"handoff_reason"`
 }
 
 type Integration struct {
@@ -459,6 +549,30 @@ type Integration struct {
 	LastError      string            `json:"last_error"`
 	CreatedAt      time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
+}
+
+type KbChunk struct {
+	ID             int64     `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+	DocumentID     uuid.UUID `json:"document_id"`
+	Ordinal        int32     `json:"ordinal"`
+	Content        string    `json:"content"`
+	Embedding      string    `json:"embedding"`
+}
+
+type KbDocument struct {
+	ID             uuid.UUID  `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	Title          string     `json:"title"`
+	Source         KbSource   `json:"source"`
+	Filename       string     `json:"filename"`
+	Content        string     `json:"content"`
+	Status         KbStatus   `json:"status"`
+	Error          string     `json:"error"`
+	ChunkCount     int32      `json:"chunk_count"`
+	CreatedBy      *uuid.UUID `json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type Message struct {
@@ -478,6 +592,8 @@ type Message struct {
 	MediaKey       string             `json:"media_key"`
 	MediaRemote    string             `json:"media_remote"`
 	TemplateName   string             `json:"template_name"`
+	Internal       bool               `json:"internal"`
+	AiSources      []byte             `json:"ai_sources"`
 }
 
 type Organization struct {
@@ -492,6 +608,10 @@ type Organization struct {
 	BusinessCloseMinute  int32     `json:"business_close_minute"`
 	WidgetWelcome        string    `json:"widget_welcome"`
 	WidgetAllowedOrigins []string  `json:"widget_allowed_origins"`
+	AiWebchat            bool      `json:"ai_webchat"`
+	AiWhatsapp           bool      `json:"ai_whatsapp"`
+	AiName               string    `json:"ai_name"`
+	AiInstructions       string    `json:"ai_instructions"`
 }
 
 type PasswordToken struct {
