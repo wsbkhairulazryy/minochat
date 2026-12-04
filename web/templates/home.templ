@@ -17,28 +17,6 @@ func formatLatency(d time.Duration) string {
 	return d.Round(time.Millisecond).String()
 }
 
-// DashboardPage is the home page after logging in. The inbox replaces it in Phase 2.
-templ DashboardPage(firstName string) {
-	@AppLayout("Home", NavHome) {
-		<h1 class="text-heading-lg">Hello, { firstName }</h1>
-		<p class="mt-3 max-w-xl text-stone-gray">
-			Your conversations and tickets will appear here. For now, you can set up your account.
-		</p>
-		<div class="mt-12 grid gap-4 md:grid-cols-2">
-			<a href="/account" class="card block p-6 hover:border-ink-charcoal/30">
-				<p class="text-label font-emphasis">Account and security</p>
-				<p class="mt-1 text-stone-gray">Change your password and turn on two-step login.</p>
-			</a>
-			if v := viewerFrom(ctx); v != nil && v.CanUsers {
-				<a href="/users" class="card block p-6 hover:border-ink-charcoal/30">
-					<p class="text-label font-emphasis">Users</p>
-					<p class="mt-1 text-stone-gray">Invite your team and choose what each person can do.</p>
-				</a>
-			}
-		</div>
-	}
-}
-
 templ StatusPage(version string) {
 	@AppLayout("System status", NavStatus) {
 		@PageHeader("System status", "The services MinoChat depends on. This page refreshes every 15 seconds.")

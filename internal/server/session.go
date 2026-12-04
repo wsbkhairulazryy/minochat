@@ -105,11 +105,24 @@ func (s *Server) loadUser(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if msg := s.Sessions.PopString(ctx, keyFlash); msg != "" {
-			ctx = templates.WithFlash(ctx, msg)
+		// Only full pages show (and so use up) the one-time message. Streams
+		// and partial updates must never change the session: a long-lived
+		// stream would save its stale copy when it ends, which could undo a
+		// logout that happened meanwhile.
+		if showsFlash(r) {
+			if msg := s.Sessions.PopString(ctx, keyFlash); msg != "" {
+				ctx = templates.WithFlash(ctx, msg)
+			}
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func showsFlash(r *http.Request) bool {
+	if r.URL.Path == "/live" {
+		return false
+	}
+	return r.Header.Get("HX-Request") == "" || r.Header.Get("HX-Boosted") != ""
 }
 
 func viewerFor(u store.User) *templates.Viewer {

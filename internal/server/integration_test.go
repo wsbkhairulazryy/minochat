@@ -29,11 +29,13 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/database"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/secretbox"
+	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 )
@@ -126,6 +128,7 @@ type env struct {
 	outbox *fakeOutbox
 	auth   *auth.Service
 	clock  *clock
+	hub    *realtime.Memory
 }
 
 // newEnv creates a fresh database, migrates it and starts the server.
@@ -168,6 +171,7 @@ func newEnv(t *testing.T) *env {
 		Pool: pool, Box: box, Limiter: ratelimit.NewMemory(), Outbox: outbox, Breach: fakeBreaches{},
 		BaseURL: "http://minochat.test", Log: log, Now: clk.now,
 	})
+	hub := realtime.NewMemory()
 	srv := New(Deps{
 		Log: log, Version: "test",
 		Sessions: NewSessionManager(pool, false),
@@ -175,6 +179,11 @@ func newEnv(t *testing.T) *env {
 		Auth:     authSvc,
 		Users:    user.NewService(pool, authSvc),
 		Org:      org.NewService(pool),
+
+		Conversations: conversation.NewService(pool, hub, clk.now),
+		Hub:           hub,
+		Limiter:       ratelimit.NewMemory(),
+		BaseURL:       "http://minochat.test",
 	})
 	ts := httptest.NewServer(srv.Routes())
 
@@ -184,7 +193,7 @@ func newEnv(t *testing.T) *env {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk}
+	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub}
 }
 
 // browser is an HTTP client with its own cookies.
@@ -311,7 +320,7 @@ func (e *env) newAdmin() (*browser, string) {
 		200, "/login", "Your password is set")
 	expect(e.t, b.login(adminEmail, adminPassword), 200, "/account/2fa/setup", "requires it for everyone")
 	secret, _ := b.setup2FA("")
-	expect(e.t, b.get("/"), 200, "/", "Hello, Amina")
+	expect(e.t, b.get("/"), 200, "/inbox", "Inbox")
 	return b, secret
 }
 
@@ -335,7 +344,7 @@ func TestLoginLogout(t *testing.T) {
 	expect(t, b.post("/login", "email", adminEmail, "password", adminPassword, "next", "/users"), 200, "/login/2fa", "")
 	expect(t, b.post("/login/2fa", "code", e.clock.nextCode(t, secret)), 200, "/users", "Amina Rahman")
 	expect(t, b.post("/login", "email", adminEmail, "password", adminPassword, "next", "https://evil.example"), 200, "/login/2fa", "")
-	expect(t, b.post("/login/2fa", "code", e.clock.nextCode(t, secret)), 200, "/", "")
+	expect(t, b.post("/login/2fa", "code", e.clock.nextCode(t, secret)), 200, "/inbox", "")
 
 	expect(t, admin.get("/audit"), 200, "/audit", "Failed login")
 	expect(t, admin.get("/audit"), 200, "/audit", "Reason: wrong password")
@@ -375,7 +384,7 @@ func TestTwoFactorRequired(t *testing.T) {
 	expect(t, ben.post("/account/password", "current_password", "bens passphrase"), 200, "/account/2fa/setup", "")
 
 	ben.setup2FA("")
-	expect(t, ben.get("/"), 200, "/", "Hello, Ben")
+	expect(t, ben.get("/"), 200, "/inbox", "Inbox")
 	acct := ben.get("/account")
 	expect(t, acct, 200, "/account", "Required for everyone")
 	if acct.has("/account/2fa/disable") {
@@ -411,7 +420,7 @@ func TestInviteRolesAndDisable(t *testing.T) {
 
 	expect(t, agent.login("ben@minochat.test", "bens passphrase"), 200, "/account/2fa/setup", "")
 	benSecret, _ := agent.setup2FA("")
-	expect(t, agent.get("/"), 200, "/", "Hello, Ben")
+	expect(t, agent.get("/"), 200, "/inbox", "Inbox")
 
 	// Agents can't see admin pages, or links to them.
 	expect(t, agent.get("/users"), 403, "", "have access")
@@ -438,7 +447,7 @@ func TestInviteRolesAndDisable(t *testing.T) {
 	expect(t, agent.login("ben@minochat.test", "bens passphrase"), 422, "", "")
 
 	expect(t, admin.post(benURL+"/enable"), 200, benURL, "can log in again")
-	expect(t, agent.fullLogin("ben@minochat.test", "bens passphrase", benSecret), 200, "/", "")
+	expect(t, agent.fullLogin("ben@minochat.test", "bens passphrase", benSecret), 200, "/inbox", "")
 
 	// Resetting Ben's two-step login logs him out; he must set it up again.
 	expect(t, admin.post(benURL+"/reset-2fa"), 200, benURL, "Two-step login is off for Ben Tan")
@@ -458,7 +467,7 @@ func TestAdminGuards(t *testing.T) {
 
 	expect(t, admin.post(self+"/disable"), 200, self, "own account")
 	expect(t, admin.post(self, "name", "Amina R", "role", "agent"), 422, "", "can&#39;t change your own role")
-	expect(t, admin.get("/"), 200, "/", "Hello, Amina") // still an admin
+	expect(t, admin.get("/"), 200, "/inbox", "Inbox") // still an admin
 	expect(t, admin.get("/users/not-a-uuid"), 404, "", "User not found")
 }
 
@@ -481,7 +490,7 @@ func TestPasswordReset(t *testing.T) {
 	expect(t, other.get("/"), 200, "/login", "") // logged out elsewhere
 	expect(t, b.login(adminEmail, adminPassword), 422, "", "")
 	// Two-step login is still required after a password reset.
-	expect(t, b.fullLogin(adminEmail, "a brand new passphrase", secret), 200, "/", "Hello, Amina")
+	expect(t, b.fullLogin(adminEmail, "a brand new passphrase", secret), 200, "/inbox", "Inbox")
 	expect(t, b.get("/reset-password?token=made-up"), 410, "", "")
 }
 
@@ -489,7 +498,7 @@ func TestChangePassword(t *testing.T) {
 	e := newEnv(t)
 	b, secret := e.newAdmin()
 	other := e.browser()
-	expect(t, other.fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
+	expect(t, other.fullLogin(adminEmail, adminPassword, secret), 200, "/inbox", "")
 
 	expect(t, b.post("/account/password", "current_password", "wrong one", "new_password", "another long passphrase", "confirm", "another long passphrase"),
 		422, "", "isn&#39;t your current password")
@@ -498,9 +507,9 @@ func TestChangePassword(t *testing.T) {
 	expect(t, b.post("/account/password", "current_password", adminPassword, "new_password", "another long passphrase", "confirm", "another long passphrase"),
 		200, "/account", "Password changed")
 
-	expect(t, b.get("/"), 200, "/", "Hello")     // this session continues
+	expect(t, b.get("/"), 200, "/inbox", "")     // this session continues
 	expect(t, other.get("/"), 200, "/login", "") // the other one ended
-	expect(t, other.fullLogin(adminEmail, "another long passphrase", secret), 200, "/", "")
+	expect(t, other.fullLogin(adminEmail, "another long passphrase", secret), 200, "/inbox", "")
 }
 
 func TestTwoFactorCodes(t *testing.T) {
@@ -511,7 +520,7 @@ func TestTwoFactorCodes(t *testing.T) {
 	expect(t, c.login(adminEmail, adminPassword), 200, "/login/2fa", "Enter your code")
 	expect(t, c.post("/login/2fa", "code", "123456"), 422, "", "didn&#39;t work")
 	code := e.clock.nextCode(t, secret)
-	expect(t, c.post("/login/2fa", "code", code), 200, "/", "Hello, Amina")
+	expect(t, c.post("/login/2fa", "code", code), 200, "/inbox", "Inbox")
 
 	// The same code can't be used twice.
 	d := e.browser()
@@ -525,7 +534,7 @@ func TestTwoFactorCodes(t *testing.T) {
 	expect(t, b.get("/account/recovery-codes"), 200, "/account", "") // shown only once
 	r1 := e.browser()
 	expect(t, r1.login(adminEmail, adminPassword), 200, "/login/2fa", "")
-	expect(t, r1.post("/login/2fa", "code", strings.ToUpper(recovery[0][1])), 200, "/", "Hello")
+	expect(t, r1.post("/login/2fa", "code", strings.ToUpper(recovery[0][1])), 200, "/inbox", "")
 	r2 := e.browser()
 	expect(t, r2.login(adminEmail, adminPassword), 200, "/login/2fa", "")
 	expect(t, r2.post("/login/2fa", "code", recovery[0][1]), 422, "", "")
@@ -542,7 +551,7 @@ func TestTwoFactorCodes(t *testing.T) {
 	old := e.browser()
 	expect(t, old.login(adminEmail, adminPassword), 200, "/login/2fa", "")
 	expect(t, old.post("/login/2fa", "code", e.clock.nextCode(t, secret)), 422, "", "")
-	expect(t, e.browser().fullLogin(adminEmail, adminPassword, newSecret), 200, "/", "")
+	expect(t, e.browser().fullLogin(adminEmail, adminPassword, newSecret), 200, "/inbox", "")
 	expect(t, b.get("/audit"), 200, "", "Moved two-step login to a new app")
 }
 
@@ -558,8 +567,8 @@ func TestDevices(t *testing.T) {
 	a, secret := e.newAdmin()
 	b := e.browser()
 	c := e.browser()
-	expect(t, b.fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
-	expect(t, c.fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
+	expect(t, b.fullLogin(adminEmail, adminPassword, secret), 200, "/inbox", "")
+	expect(t, c.fullLogin(adminEmail, adminPassword, secret), 200, "/inbox", "")
 
 	acct := a.get("/account")
 	expect(t, acct, 200, "", "Where you")
@@ -587,10 +596,10 @@ func TestDevices(t *testing.T) {
 	expect(t, a.post("/account/sessions/revoke-others"), 200, "/account", "logged out of all other devices")
 	expect(t, b.get("/"), 200, "/login", "")
 	expect(t, c.get("/"), 200, "/login", "")
-	expect(t, a.get("/"), 200, "/", "Hello")
+	expect(t, a.get("/"), 200, "/inbox", "")
 
 	// Logging out removes the device from the list.
-	expect(t, b.fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
+	expect(t, b.fullLogin(adminEmail, adminPassword, secret), 200, "/inbox", "")
 	expect(t, b.post("/logout"), 200, "/login", "")
 	if n := strings.Count(a.get("/account").body, `/revoke"`); n != 0 {
 		t.Errorf("logged-out device still listed (%d)", n)
@@ -659,7 +668,7 @@ func TestTwoFactorRateLimit(t *testing.T) {
 	_, secret := e.newAdmin()
 	// Successful logins don't use up the limit...
 	for range 6 {
-		expect(t, e.browser().fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
+		expect(t, e.browser().fullLogin(adminEmail, adminPassword, secret), 200, "/inbox", "")
 	}
 	// ...but wrong codes do.
 	b := e.browser()

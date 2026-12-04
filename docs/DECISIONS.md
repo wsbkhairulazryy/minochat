@@ -2,6 +2,20 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 2 defaults (4 December 2026)
+
+Chosen while building Phase 2; change any of them by asking.
+
+| Topic | Default |
+|---|---|
+| Who sees conversations | Everyone sees every conversation |
+| Taking conversations | Agents take unassigned ones and let go of their own; supervisors and admins assign anyone |
+| Replying | Replying to an unassigned conversation assigns it to the person replying |
+| After closing | The customer's next message starts a new conversation |
+| Away message | Sent outside business hours, at most once every 12 hours per conversation |
+| Widget websites | Any website until admins list them under Settings → Website chat |
+| Widget details | Name and email are optional |
+
 ## 4 December 2026
 
 | # | Topic | Decision | Status |
@@ -17,10 +31,10 @@ Product decisions confirmed by the owner, with the date. Newest first.
 | 9 | Password rules | At least 12 characters, no expiry | Done |
 | 10 | Sessions | A login lasts **12 hours**, with no separate idle timeout, and survives closing the browser | Done |
 | 11 | Tenancy | One company for now; the schema already supports more | Done |
-| 12 | First channel | Website chat widget in Phase 2, WhatsApp in Phase 3 | Phase 2 |
+| 12 | First channel | Website chat widget in Phase 2, WhatsApp in Phase 3 | Done (widget) |
 | 13 | Widget website | Domain to be decided later | Open |
-| 14 | Widget pre-chat form | Name and email optional | Phase 2 |
-| 15 | Business hours | Monday to Friday, 10:00 to 17:00 (Malaysia time) | Done (settings); used from Phase 2 |
+| 14 | Widget pre-chat form | Name and email optional | Done |
+| 15 | Business hours | Monday to Friday, 10:00 to 17:00 (Malaysia time) | Done; drives the widget's online status and away message |
 | 16 | Routing | Conversations are assigned **automatically according to the customer's question** (AI classifies the topic, then routes to the matching team, least busy agent first) | Phase 5 |
 | 17 | WhatsApp testing | Start with Meta's free test number, which needs no business verification; verification is needed before going live | Phase 3 |
 | 18 | Email provider | **Mailgun** over SMTP (settings in `.env.example`) | Configure at go-live |

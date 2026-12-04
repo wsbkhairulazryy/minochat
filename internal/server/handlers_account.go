@@ -10,13 +10,9 @@ import (
 	"github.com/wsbkhairulazryy/minochat/web/templates"
 )
 
-func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r.Context())
-	first := u.Name
-	if i := strings.IndexByte(first, ' '); i > 0 {
-		first = first[:i]
-	}
-	s.render(w, r, http.StatusOK, templates.DashboardPage(first))
+// handleHome sends people to their inbox.
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/inbox", http.StatusSeeOther)
 }
 
 // accountView builds the account page, keeping any form that had errors.

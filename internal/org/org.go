@@ -4,6 +4,7 @@ package org
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -166,4 +167,113 @@ func describeDays(days []int16) string {
 		i = j + 1
 	}
 	return strings.Join(parts, ", ")
+}
+
+// IsOpen reports whether t falls within the organization's business hours.
+func IsOpen(o store.Organization, t time.Time) bool {
+	local := t.In(Location(o.Timezone))
+	day := int16(local.Weekday())
+	if day == 0 {
+		day = 7 // ISO: Sunday is 7
+	}
+	if !slices.Contains(o.BusinessDays, day) {
+		return false
+	}
+	m := int32(local.Hour()*60 + local.Minute())
+	return m >= o.BusinessOpenMinute && m < o.BusinessCloseMinute
+}
+
+// zoneLabels are friendlier names for common time zones.
+var zoneLabels = map[string]string{
+	"Asia/Kuala_Lumpur": "Malaysia time",
+	"Asia/Singapore":    "Singapore time",
+	"Asia/Jakarta":      "Jakarta time",
+	"Asia/Bangkok":      "Bangkok time",
+	"Asia/Manila":       "Philippine time",
+	"Asia/Hong_Kong":    "Hong Kong time",
+	"Asia/Tokyo":        "Japan time",
+	"Asia/Kolkata":      "India time",
+	"Asia/Dubai":        "UAE time",
+	"Europe/London":     "UK time",
+}
+
+// ZoneLabel names a time zone for customers: "Malaysia time".
+func ZoneLabel(tz string) string {
+	if l, ok := zoneLabels[tz]; ok {
+		return l
+	}
+	return tz
+}
+
+// AwayMessage is the automatic reply sent outside business hours.
+func AwayMessage(o store.Organization) string {
+	return fmt.Sprintf("Thanks for your message! We're away right now. Our team is available %s (%s) and will reply as soon as we're back.",
+		DescribeHours(FromStore(o)), ZoneLabel(o.Timezone))
+}
+
+// ParseOrigins turns "https://www.example.com, https://shop.example.com/"
+// (commas, spaces or new lines between) into website origins.
+func ParseOrigins(text string) ([]string, error) {
+	fields := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' || r == ' ' || r == '\t' })
+	var out []string
+	for _, f := range fields {
+		u, err := url.Parse(f)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+			return nil, fmt.Errorf("%q isn't a website address like https://www.example.com", f)
+		}
+		o := strings.ToLower(u.Scheme + "://" + u.Host)
+		if !slices.Contains(out, o) {
+			out = append(out, o)
+		}
+	}
+	if len(out) > 20 {
+		return nil, fmt.Errorf("list at most 20 websites")
+	}
+	return out, nil
+}
+
+// UpdateWidget saves the website chat settings.
+func (s *Service) UpdateWidget(ctx context.Context, actor store.User, current store.Organization, welcome, originsText string) (store.Organization, error) {
+	welcome = strings.TrimSpace(welcome)
+	if n := utf8.RuneCountInString(welcome); n == 0 || n > 300 {
+		return current, &auth.FieldError{Field: "welcome", Message: "Write a welcome message of up to 300 characters."}
+	}
+	origins, err := ParseOrigins(originsText)
+	if err != nil {
+		return current, &auth.FieldError{Field: "origins", Message: strings.ToUpper(err.Error()[:1]) + err.Error()[1:] + "."}
+	}
+	if origins == nil {
+		origins = []string{}
+	}
+
+	var updated store.Organization
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		var err error
+		if updated, err = q.UpdateWidgetSettings(ctx, store.UpdateWidgetSettingsParams{
+			ID: current.ID, WidgetWelcome: welcome, WidgetAllowedOrigins: origins,
+		}); err != nil {
+			return err
+		}
+		changes := map[string]any{}
+		if current.WidgetWelcome != welcome {
+			changes["welcome"] = map[string]string{"from": current.WidgetWelcome, "to": welcome}
+		}
+		if before, after := strings.Join(current.WidgetAllowedOrigins, ", "), strings.Join(origins, ", "); before != after {
+			changes["websites"] = map[string]string{"from": orNone(before), "to": orNone(after)}
+		}
+		if len(changes) == 0 {
+			return nil
+		}
+		return audit.Record(ctx, q, audit.Entry{OrgID: current.ID, ActorID: &actor.ID, Action: audit.SettingsUpdated, Meta: changes})
+	})
+	return updated, err
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "any website"
+	}
+	return s
 }

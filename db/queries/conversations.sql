@@ -1,0 +1,151 @@
+-- ---- contacts ---------------------------------------------------------------
+
+-- name: FindContactByIdentity :one
+SELECT c.* FROM contacts c
+JOIN contact_identities i ON i.contact_id = c.id
+WHERE i.organization_id = $1 AND i.channel = $2 AND i.external_id = $3;
+
+-- name: CreateContact :one
+INSERT INTO contacts (organization_id, name, email)
+VALUES ($1, $2, $3)
+RETURNING *;
+
+-- name: CreateContactIdentity :exec
+INSERT INTO contact_identities (organization_id, contact_id, channel, external_id)
+VALUES ($1, $2, $3, $4);
+
+-- name: GetContact :one
+SELECT * FROM contacts
+WHERE id = $1 AND organization_id = $2;
+
+-- name: UpdateContactDetails :one
+UPDATE contacts SET name = $3, email = $4
+WHERE id = $1 AND organization_id = $2
+RETURNING *;
+
+-- name: TouchContact :exec
+UPDATE contacts SET last_seen_at = now()
+WHERE id = $1;
+
+-- name: ListContacts :many
+-- Newest activity first; search matches name or email.
+SELECT c.*,
+       (SELECT count(*) FROM conversations v WHERE v.contact_id = c.id) AS conversation_count
+FROM contacts c
+WHERE c.organization_id = sqlc.arg(organization_id)
+  AND (sqlc.arg(search)::text = ''
+       OR c.name ILIKE '%' || sqlc.arg(search)::text || '%'
+       OR c.email::text ILIKE '%' || sqlc.arg(search)::text || '%')
+ORDER BY c.last_seen_at DESC
+LIMIT 100;
+
+-- ---- conversations ----------------------------------------------------------
+
+-- name: GetLatestConversationForContact :one
+SELECT * FROM conversations
+WHERE contact_id = $1 AND channel = $2
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: CreateConversation :one
+INSERT INTO conversations (organization_id, contact_id, channel)
+VALUES ($1, $2, $3)
+RETURNING *;
+
+-- name: GetConversation :one
+SELECT c.*,
+       ct.name                   AS contact_name,
+       coalesce(ct.email, '')::text AS contact_email,
+       coalesce(u.name, '')::text   AS assignee_name
+FROM conversations c
+JOIN contacts ct ON ct.id = c.contact_id
+LEFT JOIN users u ON u.id = c.assignee_id
+WHERE c.id = $1 AND c.organization_id = $2;
+
+-- name: ListConversations :many
+-- view is 'unassigned', 'mine' or 'all'. Customers waiting longest come first.
+SELECT c.*,
+       ct.name                   AS contact_name,
+       coalesce(ct.email, '')::text AS contact_email,
+       coalesce(u.name, '')::text   AS assignee_name
+FROM conversations c
+JOIN contacts ct ON ct.id = c.contact_id
+LEFT JOIN users u ON u.id = c.assignee_id
+WHERE c.organization_id = sqlc.arg(organization_id)
+  AND c.status = sqlc.arg(status)
+  AND (sqlc.arg(view)::text = 'all'
+       OR (sqlc.arg(view)::text = 'unassigned' AND c.assignee_id IS NULL)
+       OR (sqlc.arg(view)::text = 'mine' AND c.assignee_id = sqlc.arg(user_id)::uuid))
+ORDER BY (c.waiting_since IS NULL), c.waiting_since, c.last_message_at DESC
+LIMIT 200;
+
+-- name: CountInbox :one
+SELECT count(*) FILTER (WHERE assignee_id IS NULL)              AS unassigned,
+       count(*) FILTER (WHERE assignee_id = sqlc.arg(user_id)::uuid) AS mine,
+       count(*)                                                  AS all_open
+FROM conversations
+WHERE organization_id = sqlc.arg(organization_id) AND status = 'open';
+
+-- name: ListContactConversations :many
+SELECT * FROM conversations
+WHERE contact_id = $1
+ORDER BY created_at DESC
+LIMIT 50;
+
+-- name: RecordContactMessage :exec
+UPDATE conversations
+SET last_message_at = now(), last_message_preview = $2,
+    waiting_since = coalesce(waiting_since, now())
+WHERE id = $1;
+
+-- name: RecordAgentMessage :exec
+-- An agent's reply ends the wait and assigns the conversation to them if nobody has it.
+UPDATE conversations
+SET last_message_at = now(), last_message_preview = $2, waiting_since = NULL,
+    assignee_id = coalesce(assignee_id, sqlc.arg(user_id)::uuid)
+WHERE id = $1;
+
+-- name: RecordAutoReply :exec
+-- Automatic replies don't replace the customer's words as the preview.
+-- sent_at comes from the app's clock, which also decides when to repeat it.
+UPDATE conversations
+SET last_auto_reply_at = sqlc.arg(sent_at)
+WHERE id = $1;
+
+-- name: SetConversationAssignee :exec
+UPDATE conversations SET assignee_id = sqlc.narg(assignee_id)
+WHERE id = $1;
+
+-- name: CloseConversation :exec
+UPDATE conversations SET status = 'closed', closed_at = now(), waiting_since = NULL
+WHERE id = $1;
+
+-- name: ReopenConversation :exec
+UPDATE conversations SET status = 'open', closed_at = NULL
+WHERE id = $1;
+
+-- ---- messages ---------------------------------------------------------------
+
+-- name: CreateMessage :one
+INSERT INTO messages (organization_id, conversation_id, sender, sender_user_id, body)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING *;
+
+-- name: ListMessages :many
+-- The newest 200 messages, oldest first.
+SELECT * FROM (
+    SELECT m.*, coalesce(u.name, '')::text AS sender_name
+    FROM messages m
+    LEFT JOIN users u ON u.id = m.sender_user_id
+    WHERE m.conversation_id = $1
+    ORDER BY m.id DESC
+    LIMIT 200
+) recent
+ORDER BY id;
+
+-- ---- widget settings --------------------------------------------------------
+
+-- name: UpdateWidgetSettings :one
+UPDATE organizations SET widget_welcome = $2, widget_allowed_origins = $3
+WHERE id = $1
+RETURNING *;

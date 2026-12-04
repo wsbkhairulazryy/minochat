@@ -23,6 +23,19 @@ type Viewer struct {
 
 type viewerKey struct{}
 type flashKey struct{}
+type liveKey struct{}
+
+// WithLiveURL picks the event stream the page listens to (default /live).
+func WithLiveURL(ctx context.Context, url string) context.Context {
+	return context.WithValue(ctx, liveKey{}, url)
+}
+
+func liveURL(ctx context.Context) string {
+	if u, ok := ctx.Value(liveKey{}).(string); ok {
+		return u
+	}
+	return "/live"
+}
 
 // WithViewer stores the logged-in person for the layout.
 func WithViewer(ctx context.Context, v *Viewer) context.Context {
@@ -49,7 +62,8 @@ type Nav string
 
 // Sections of the app.
 const (
-	NavHome     Nav = "home"
+	NavInbox    Nav = "inbox"
+	NavContacts Nav = "contacts"
 	NavUsers    Nav = "users"
 	NavAudit    Nav = "audit"
 	NavStatus   Nav = "status"

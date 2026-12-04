@@ -15,7 +15,10 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
+	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
+	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 	"github.com/wsbkhairulazryy/minochat/web"
@@ -48,6 +51,12 @@ type Deps struct {
 	Auth     *auth.Service
 	Users    *user.Service
 	Org      *org.Service
+
+	Conversations *conversation.Service
+	Hub           realtime.Hub
+	Limiter       ratelimit.Limiter
+	// BaseURL is this app's public address, used in the widget embed code.
+	BaseURL string
 }
 
 // Server serves the web app.
@@ -88,6 +97,16 @@ func (s *Server) Routes() http.Handler {
 		return r // health checks and assets only (used in unit tests)
 	}
 
+	// Website chat: no login; recognised by a visitor token.
+	r.Get("/widget.js", handleWidgetScript)
+	r.Route("/widget/{company}", func(r chi.Router) {
+		r.Use(s.widgetPages)
+		r.Get("/chat", s.handleWidgetPage)
+		r.Get("/thread", s.handleWidgetThread)
+		r.Post("/messages", s.handleWidgetMessage)
+		r.Get("/live", s.handleWidgetLive)
+	})
+
 	r.Group(func(r chi.Router) {
 		r.Use(s.Sessions.LoadAndSave)
 		r.Use(s.loadUser)
@@ -113,7 +132,23 @@ func (s *Server) Routes() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(s.requireUser)
 
-			r.Get("/", s.handleDashboard)
+			r.Get("/", s.handleHome)
+			r.Get("/live", s.handleLive)
+
+			r.Get("/inbox", s.handleInbox)
+			r.Get("/inbox/list", s.handleInboxList)
+			r.Get("/inbox/badge", s.handleInboxBadge)
+			r.Get("/inbox/{id}", s.handleConversation)
+			r.Get("/inbox/{id}/header", s.handleConversationHeader)
+			r.Get("/inbox/{id}/thread", s.handleThread)
+			r.Post("/inbox/{id}/messages", s.handleReply)
+			r.Post("/inbox/{id}/assign", s.handleAssign)
+			r.Post("/inbox/{id}/close", s.handleCloseConversation(true))
+			r.Post("/inbox/{id}/reopen", s.handleCloseConversation(false))
+
+			r.Get("/contacts", s.handleContacts)
+			r.Get("/contacts/{id}", s.handleContact)
+			r.Post("/contacts/{id}", s.handleContactUpdate)
 
 			r.Get("/account", s.handleAccount)
 			r.Post("/account/profile", s.handleAccountProfile)
@@ -136,6 +171,7 @@ func (s *Server) Routes() http.Handler {
 
 			r.With(s.require(auth.PermSettingsManage)).Get("/settings", s.handleSettingsForm)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings", s.handleSettings)
+			r.With(s.require(auth.PermSettingsManage)).Post("/settings/widget", s.handleWidgetSettings)
 
 			r.With(s.require(auth.PermSystemView)).Get("/status", s.handleStatusPage)
 			r.With(s.require(auth.PermSystemView)).Get("/partials/status", s.handleStatus)

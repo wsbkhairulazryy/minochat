@@ -1,0 +1,90 @@
+package templates
+
+// ContactRow is one contact in the list.
+type ContactRow struct {
+	ID            string
+	Name          string
+	Email         string
+	LastSeen      string
+	Conversations int64
+}
+
+templ ContactsPage(rows []ContactRow, search string) {
+	@AppLayout("Contacts", NavContacts) {
+		@PageHeader("Contacts", "Everyone who has written to you.") {
+			<form method="get" action="/contacts" class="flex gap-2" role="search">
+				<label for="q" class="sr-only">Search contacts</label>
+				<input id="q" name="q" type="search" value={ search } placeholder="Search name or email" class="input w-64"/>
+				<button type="submit" class="btn btn-secondary">Search</button>
+			</form>
+		}
+		<div class="card overflow-x-auto p-0">
+			<table class="w-full text-left text-body-sm">
+				<thead class="border-b border-soft-mist text-stone-gray">
+					<tr>
+						<th scope="col" class="px-4 py-3 font-emphasis">Name</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">Email</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">Conversations</th>
+						<th scope="col" class="px-4 py-3 font-emphasis">Last seen</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-soft-mist">
+					for _, c := range rows {
+						<tr>
+							<td class="px-4 py-3"><a href={ templ.SafeURL("/contacts/" + c.ID) } class="font-emphasis hover:underline">{ c.Name }</a></td>
+							<td class="px-4 py-3 text-stone-gray">{ c.Email }</td>
+							<td class="px-4 py-3 tabular-nums">{ i64toa(c.Conversations) }</td>
+							<td class="px-4 py-3 tabular-nums text-stone-gray">{ c.LastSeen }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+			if len(rows) == 0 {
+				<p class="px-4 py-8 text-center text-stone-gray">
+					if search != "" {
+						No contacts match "{ search }".
+					} else {
+						No contacts yet. They appear when someone writes through your website chat.
+					}
+				</p>
+			}
+		</div>
+	}
+}
+
+templ ContactPage(id string, title string, f Form, convs []PrevConversation, firstSeen string) {
+	@AppLayout(title, NavContacts) {
+		<p class="mb-4 text-body-sm"><a href="/contacts" class="link">← All contacts</a></p>
+		@PageHeader(title, "First seen "+firstSeen)
+		<div class="grid max-w-4xl gap-6 md:grid-cols-[1fr_1fr]">
+			<form method="post" action={ templ.SafeURL("/contacts/" + id) } class="card space-y-5 p-6" novalidate>
+				<h2 class="text-label font-emphasis">Details</h2>
+				<input type="hidden" name="back" value={ "/contacts/" + id }/>
+				@FormError(f)
+				@Field(f, FieldOpts{Name: "name", Label: "Name", MaxLength: 100, Autocomplete: "off"})
+				@Field(f, FieldOpts{Name: "email", Label: "Email", Type: "email", Autocomplete: "off"})
+				<button type="submit" class="btn btn-secondary">Save</button>
+			</form>
+			<section class="card p-6" aria-labelledby="convs-heading">
+				<h2 id="convs-heading" class="text-label font-emphasis">Conversations</h2>
+				<ul class="mt-4 divide-y divide-soft-mist">
+					for _, c := range convs {
+						<li class="py-3">
+							<a href={ templ.SafeURL("/inbox/" + c.ID + "?view=all") } class="block hover:underline">
+								<span class="flex justify-between text-caption text-stone-gray">
+									<span class="tabular-nums">{ c.When }</span>
+									if c.Closed {
+										<span>Closed</span>
+									} else {
+										<span>Open</span>
+									}
+								</span>
+								<span class="block truncate text-body-sm">{ c.Preview }</span>
+							</a>
+						</li>
+					}
+				</ul>
+			</section>
+		</div>
+	}
+}

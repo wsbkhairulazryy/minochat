@@ -24,6 +24,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/cache"
@@ -33,6 +34,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/secretbox"
+	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/server"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
@@ -107,6 +109,9 @@ type app struct {
 	auth  *auth.Service
 	users *user.Service
 	org   *org.Service
+	hub   *realtime.Redis
+	convs *conversation.Service
+	limit ratelimit.Limiter
 }
 
 func (a *app) close() {
@@ -143,12 +148,16 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 		a.close()
 		return nil, fmt.Errorf("job client: %w", err)
 	}
+	a.limit = ratelimit.NewRedis(a.rdb)
+	a.hub = realtime.NewRedis(a.rdb, log)
+	a.convs = conversation.NewService(pool, a.hub, nil)
+
 	var breach auth.BreachChecker
 	if cfg.BreachedPasswordCheck {
 		breach = auth.PwnedPasswords{}
 	}
 	a.auth = auth.NewService(auth.Deps{
-		Pool: pool, Box: box, Limiter: ratelimit.NewRedis(a.rdb),
+		Pool: pool, Box: box, Limiter: a.limit,
 		Outbox: jobs.Outbox{Client: a.jobs}, Breach: breach, BaseURL: cfg.BaseURL, Log: log,
 	})
 	a.users = user.NewService(pool, a.auth)
@@ -175,6 +184,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}()
 	}
 
+	// Receive live events from other app servers through Redis.
+	go a.hub.Run(ctx)
+
 	srv := server.New(server.Deps{
 		Log:     log,
 		Version: version,
@@ -188,6 +200,11 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Auth:     a.auth,
 		Users:    a.users,
 		Org:      a.org,
+
+		Conversations: a.convs,
+		Hub:           a.hub,
+		Limiter:       a.limit,
+		BaseURL:       cfg.BaseURL,
 	})
 
 	httpSrv := &http.Server{

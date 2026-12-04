@@ -79,6 +79,52 @@ Product decisions are recorded in [DECISIONS.md](DECISIONS.md).
 | Lock-out | Admins can't change their own role or disable themselves; the last active admin can't be demoted or disabled |
 | Audit | Logins (including failures), logouts, devices logged out, password and 2FA changes, settings changes and every user-management action are recorded with who, when, and IP address |
 
+## Conversations (Phase 2)
+
+```
+contacts ──< contact_identities   (web chat visitor token hash; later WhatsApp number)
+    │
+    └──< conversations ──< messages   (sender: contact, agent or system)
+```
+
+- A visitor writing through the widget becomes a **contact**; their
+  conversation is **open** and **unassigned** until an agent takes it or replies.
+- After a conversation is closed, the customer's next message starts a new one.
+- `waiting_since` marks customers waiting for a reply; the inbox shows them first.
+- Outside business hours the customer gets one automatic reply (at most every
+  12 hours per conversation) saying when the team is back.
+- Agents can take unassigned conversations and let go of their own;
+  supervisors and admins can assign anyone. Everyone sees every conversation.
+
+### Website chat widget
+
+```
+customer's website                         MinoChat
+  <script src=".../widget.js"> ──────────►  /widget.js        (button + iframe)
+  iframe ───────────────────────────────►  /widget/<company>/chat
+                                            /thread, /messages, /live (SSE)
+```
+
+- The chat runs in an iframe served by MinoChat, so the website's CSS and
+  scripts can't interfere with it, and it can't read the website's data.
+- Visitors have no account: the browser makes a random 256-bit token, keeps it
+  in localStorage and sends it as `X-Visitor-Token`. Only its SHA-256 is stored.
+- Admins list the websites allowed to show the chat (`frame-ancestors`);
+  an empty list allows any website, for testing.
+- Rate limits: 10 messages a minute per visitor, 20 per IP address.
+
+### Live updates
+
+- Changes are published as small events (`inbox`, `message`, `conversation`)
+  on topics (`org:<id>`, `conv:<id>`, `contact:<id>`).
+- Each app server holds one Redis subscription and passes events to its open
+  browser connections (Server-Sent Events: `/live` for agents,
+  `/widget/<company>/live` for visitors).
+- Browsers don't receive content in events. `app.js` turns each event into an
+  HTMX request for the fresh HTML, so permission checks always apply.
+- Streams re-check the login every 25 seconds and never change the session, so
+  a long-open stream can't undo a logout.
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -89,9 +135,9 @@ Product decisions are recorded in [DECISIONS.md](DECISIONS.md).
 | Phase | Scope | Status |
 |---|---|---|
 | 0. Foundation | Layout, dev services, config, logging, migrations, job queue, health checks, CI, Docker image | Done |
-| 1. Auth and users | Login and logout, sessions, password reset, roles (admin, supervisor, agent), permissions, 2FA (TOTP), login rate limit, audit log, user management | **Done** |
-| 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | Next |
-| 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | |
+| 1. Auth and users | Login and logout, sessions, password reset, roles (admin, supervisor, agent), permissions, 2FA (TOTP), login rate limit, audit log, user management | Done |
+| 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | **Done** |
+| 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | Next |
 | 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | |
 | 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | |
 | 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | |

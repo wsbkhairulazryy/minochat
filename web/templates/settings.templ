@@ -6,6 +6,9 @@ type SettingsView struct {
 	Days      map[int]bool // ISO weekday -> works
 	Weekdays  []string
 	TimeZones []string
+	// Website chat
+	WidgetForm Form
+	EmbedCode  string
 }
 
 templ SettingsPage(v SettingsView) {
@@ -34,7 +37,7 @@ templ SettingsPage(v SettingsView) {
 				<div>
 					<h2 id="hours-heading" class="text-label font-emphasis">Business hours</h2>
 					<p class="mt-1 text-body-sm text-stone-gray">
-						When agents are available. From Phase 2, customers who write outside these hours get an automatic reply and a ticket.
+						When agents are available. Customers who write outside these hours get an automatic reply saying when you're back.
 					</p>
 				</div>
 				<fieldset>
@@ -69,5 +72,46 @@ templ SettingsPage(v SettingsView) {
 				<button type="submit" class="btn btn-primary">Save settings</button>
 			</div>
 		</form>
+		@widgetSettings(v)
 	}
+}
+
+templ widgetSettings(v SettingsView) {
+	<section class="card mt-10 max-w-3xl space-y-5 p-6" aria-labelledby="widget-heading" id="website-chat">
+		<div>
+			<h2 id="widget-heading" class="text-label font-emphasis">Website chat</h2>
+			<p class="mt-1 text-body-sm text-stone-gray">
+				Add this line to every page of your website, just before the closing &lt;/body&gt; tag. A chat button appears in the bottom-right corner.
+			</p>
+		</div>
+		<div>
+			<div class="flex items-center justify-between">
+				<p class="label mb-0">Code for your website</p>
+				<button type="button" class="btn btn-ghost h-8 border border-soft-mist text-caption" data-copy="embed-code">Copy</button>
+			</div>
+			<pre class="mt-2 overflow-x-auto rounded-lg border border-soft-mist bg-warm-parchment p-3 font-mono text-caption"><code id="embed-code">{ v.EmbedCode }</code></pre>
+		</div>
+		<form method="post" action="/settings/widget" class="space-y-5" novalidate>
+			@FormError(v.WidgetForm)
+			<div>
+				<label class="label" for="welcome">Welcome message</label>
+				<textarea id="welcome" name="welcome" rows="2" maxlength="300" class="input h-auto py-2" aria-describedby="welcome-hint">{ v.WidgetForm.Value("welcome") }</textarea>
+				if v.WidgetForm.Err("welcome") != "" {
+					<p class="error">{ v.WidgetForm.Err("welcome") }</p>
+				} else {
+					<p class="hint" id="welcome-hint">The first thing visitors see when they open the chat.</p>
+				}
+			</div>
+			<div>
+				<label class="label" for="origins">Websites allowed to show the chat</label>
+				<textarea id="origins" name="origins" rows="3" class="input h-auto py-2 font-mono text-body-sm" placeholder="https://www.example.com" aria-describedby="origins-hint">{ v.WidgetForm.Value("origins") }</textarea>
+				if v.WidgetForm.Err("origins") != "" {
+					<p class="error">{ v.WidgetForm.Err("origins") }</p>
+				} else {
+					<p class="hint" id="origins-hint">One per line, like https://www.example.com. Leave empty to allow any website while you're testing; fill it in before going live so others can't put your chat on their site.</p>
+				}
+			</div>
+			<button type="submit" class="btn btn-primary">Save website chat</button>
+		</form>
+	</section>
 }

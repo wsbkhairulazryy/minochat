@@ -41,10 +41,8 @@ templ Field(f Form, o FieldOpts) {
 			required?={ o.Required }
 			autofocus?={ o.Autofocus }
 			aria-invalid={ f.Invalid(o.Name) }
-			if f.Err(o.Name) != "" {
-				aria-describedby={ o.Name + "-error" }
-			} else if o.Hint != "" {
-				aria-describedby={ o.Name + "-hint" }
+			if d := describedBy(f, o); d != "" {
+				aria-describedby={ d }
 			}
 		/>
 		if f.Err(o.Name) != "" {
@@ -84,4 +82,15 @@ templ AuthLayout(title string) {
 			</main>
 		</div>
 	}
+}
+
+// describedBy links an input to its error, or else its hint.
+func describedBy(f Form, o FieldOpts) string {
+	switch {
+	case f.Err(o.Name) != "":
+		return o.Name + "-error"
+	case o.Hint != "":
+		return o.Name + "-hint"
+	}
+	return ""
 }

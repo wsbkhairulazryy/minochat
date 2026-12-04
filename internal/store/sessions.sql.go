@@ -64,7 +64,7 @@ func (q *Queries) DeleteOldUserSessions(ctx context.Context) (int64, error) {
 }
 
 const getSessionUser = `-- name: GetSessionUser :one
-SELECT users.id, users.organization_id, users.email, users.name, users.password_hash, users.role, users.status, users.last_login_at, users.created_at, users.updated_at, users.auth_version, users.totp_secret_enc, users.totp_enabled_at, users.totp_last_step, user_sessions.id, user_sessions.user_id, user_sessions.auth_version, user_sessions.ip, user_sessions.user_agent, user_sessions.created_at, user_sessions.last_seen_at, user_sessions.expires_at, user_sessions.revoked_at, organizations.id, organizations.name, organizations.slug, organizations.timezone, organizations.created_at, organizations.updated_at, organizations.business_days, organizations.business_open_minute, organizations.business_close_minute
+SELECT users.id, users.organization_id, users.email, users.name, users.password_hash, users.role, users.status, users.last_login_at, users.created_at, users.updated_at, users.auth_version, users.totp_secret_enc, users.totp_enabled_at, users.totp_last_step, user_sessions.id, user_sessions.user_id, user_sessions.auth_version, user_sessions.ip, user_sessions.user_agent, user_sessions.created_at, user_sessions.last_seen_at, user_sessions.expires_at, user_sessions.revoked_at, organizations.id, organizations.name, organizations.slug, organizations.timezone, organizations.created_at, organizations.updated_at, organizations.business_days, organizations.business_open_minute, organizations.business_close_minute, organizations.widget_welcome, organizations.widget_allowed_origins
 FROM user_sessions
 JOIN users ON users.id = user_sessions.user_id
 JOIN organizations ON organizations.id = users.organization_id
@@ -118,6 +118,8 @@ func (q *Queries) GetSessionUser(ctx context.Context, id uuid.UUID) (GetSessionU
 		&i.Organization.BusinessDays,
 		&i.Organization.BusinessOpenMinute,
 		&i.Organization.BusinessCloseMinute,
+		&i.Organization.WidgetWelcome,
+		&i.Organization.WidgetAllowedOrigins,
 	)
 	return i, err
 }

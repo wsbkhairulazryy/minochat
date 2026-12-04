@@ -25,6 +25,20 @@ func displayTime(r *http.Request, t time.Time) string {
 
 // ---- company settings ------------------------------------------------------
 
+func (s *Server) settingsView(r *http.Request, f templates.Form, days []int16, wf *templates.Form) templates.SettingsView {
+	o := currentOrg(r.Context())
+	v := settingsView(f, days)
+	if wf != nil {
+		v.WidgetForm = *wf
+	} else {
+		v.WidgetForm = templates.Form{Values: map[string]string{
+			"welcome": o.WidgetWelcome, "origins": strings.Join(o.WidgetAllowedOrigins, "\n"),
+		}}
+	}
+	v.EmbedCode = `<script src="` + strings.TrimRight(s.BaseURL, "/") + `/widget.js" data-company="` + o.Slug + `" async></script>`
+	return v
+}
+
 func settingsView(f templates.Form, days []int16) templates.SettingsView {
 	set := map[int]bool{}
 	for _, d := range days {
@@ -42,7 +56,27 @@ func (s *Server) handleSettingsForm(w http.ResponseWriter, r *http.Request) {
 	f := templates.Form{Values: map[string]string{
 		"name": cur.Name, "timezone": cur.TimeZone, "open": cur.Open, "close": cur.Close,
 	}}
-	s.render(w, r, http.StatusOK, templates.SettingsPage(settingsView(f, cur.Days)))
+	s.render(w, r, http.StatusOK, templates.SettingsPage(s.settingsView(r, f, cur.Days, nil)))
+}
+
+func (s *Server) handleWidgetSettings(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	wf := formFrom(r, "welcome", "origins")
+	_, err := s.Org.UpdateWidget(ctx, currentUser(ctx), currentOrg(ctx), wf.Value("welcome"), wf.Value("origins"))
+	var fe *auth.FieldError
+	if errors.As(err, &fe) {
+		wf.SetError(fe.Field, fe.Message)
+		cur := org.FromStore(currentOrg(ctx))
+		f := templates.Form{Values: map[string]string{"name": cur.Name, "timezone": cur.TimeZone, "open": cur.Open, "close": cur.Close}}
+		s.render(w, r, http.StatusUnprocessableEntity, templates.SettingsPage(s.settingsView(r, f, cur.Days, &wf)))
+		return
+	}
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.flash(ctx, "Website chat settings saved.")
+	s.redirect(w, r, "/settings#website-chat")
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +96,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var fe *auth.FieldError
 	if errors.As(err, &fe) {
 		f.SetError(fe.Field, fe.Message)
-		s.render(w, r, http.StatusUnprocessableEntity, templates.SettingsPage(settingsView(f, days)))
+		s.render(w, r, http.StatusUnprocessableEntity, templates.SettingsPage(s.settingsView(r, f, days, nil)))
 		return
 	}
 	if err != nil {

@@ -12,6 +12,133 @@ import (
 	"github.com/google/uuid"
 )
 
+type ChannelType string
+
+const (
+	ChannelTypeWebchat  ChannelType = "webchat"
+	ChannelTypeWhatsapp ChannelType = "whatsapp"
+)
+
+func (e *ChannelType) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ChannelType(s)
+	case string:
+		*e = ChannelType(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ChannelType: %T", src)
+	}
+	return nil
+}
+
+type NullChannelType struct {
+	ChannelType ChannelType `json:"channel_type"`
+	Valid       bool        `json:"valid"` // Valid is true if ChannelType is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullChannelType) Scan(value interface{}) error {
+	if value == nil {
+		ns.ChannelType, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ChannelType.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullChannelType) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ChannelType), nil
+}
+
+type ConversationStatus string
+
+const (
+	ConversationStatusOpen   ConversationStatus = "open"
+	ConversationStatusClosed ConversationStatus = "closed"
+)
+
+func (e *ConversationStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ConversationStatus(s)
+	case string:
+		*e = ConversationStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ConversationStatus: %T", src)
+	}
+	return nil
+}
+
+type NullConversationStatus struct {
+	ConversationStatus ConversationStatus `json:"conversation_status"`
+	Valid              bool               `json:"valid"` // Valid is true if ConversationStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullConversationStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.ConversationStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ConversationStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullConversationStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ConversationStatus), nil
+}
+
+type MessageSender string
+
+const (
+	MessageSenderContact MessageSender = "contact"
+	MessageSenderAgent   MessageSender = "agent"
+	MessageSenderSystem  MessageSender = "system"
+)
+
+func (e *MessageSender) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = MessageSender(s)
+	case string:
+		*e = MessageSender(s)
+	default:
+		return fmt.Errorf("unsupported scan type for MessageSender: %T", src)
+	}
+	return nil
+}
+
+type NullMessageSender struct {
+	MessageSender MessageSender `json:"message_sender"`
+	Valid         bool          `json:"valid"` // Valid is true if MessageSender is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullMessageSender) Scan(value interface{}) error {
+	if value == nil {
+		ns.MessageSender, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.MessageSender.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullMessageSender) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.MessageSender), nil
+}
+
 type PasswordTokenPurpose string
 
 const (
@@ -152,16 +279,64 @@ type AuditLog struct {
 	CreatedAt      time.Time  `json:"created_at"`
 }
 
+type Contact struct {
+	ID             uuid.UUID `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+	Name           string    `json:"name"`
+	Email          *string   `json:"email"`
+	Phone          *string   `json:"phone"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	LastSeenAt     time.Time `json:"last_seen_at"`
+}
+
+type ContactIdentity struct {
+	ID             uuid.UUID   `json:"id"`
+	OrganizationID uuid.UUID   `json:"organization_id"`
+	ContactID      uuid.UUID   `json:"contact_id"`
+	Channel        ChannelType `json:"channel"`
+	ExternalID     string      `json:"external_id"`
+	CreatedAt      time.Time   `json:"created_at"`
+}
+
+type Conversation struct {
+	ID                 uuid.UUID          `json:"id"`
+	OrganizationID     uuid.UUID          `json:"organization_id"`
+	ContactID          uuid.UUID          `json:"contact_id"`
+	Channel            ChannelType        `json:"channel"`
+	Status             ConversationStatus `json:"status"`
+	AssigneeID         *uuid.UUID         `json:"assignee_id"`
+	WaitingSince       *time.Time         `json:"waiting_since"`
+	LastMessageAt      time.Time          `json:"last_message_at"`
+	LastMessagePreview string             `json:"last_message_preview"`
+	LastAutoReplyAt    *time.Time         `json:"last_auto_reply_at"`
+	ClosedAt           *time.Time         `json:"closed_at"`
+	CreatedAt          time.Time          `json:"created_at"`
+	UpdatedAt          time.Time          `json:"updated_at"`
+}
+
+type Message struct {
+	ID             int64         `json:"id"`
+	OrganizationID uuid.UUID     `json:"organization_id"`
+	ConversationID uuid.UUID     `json:"conversation_id"`
+	Sender         MessageSender `json:"sender"`
+	SenderUserID   *uuid.UUID    `json:"sender_user_id"`
+	Body           string        `json:"body"`
+	CreatedAt      time.Time     `json:"created_at"`
+}
+
 type Organization struct {
-	ID                  uuid.UUID `json:"id"`
-	Name                string    `json:"name"`
-	Slug                string    `json:"slug"`
-	Timezone            string    `json:"timezone"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
-	BusinessDays        []int16   `json:"business_days"`
-	BusinessOpenMinute  int32     `json:"business_open_minute"`
-	BusinessCloseMinute int32     `json:"business_close_minute"`
+	ID                   uuid.UUID `json:"id"`
+	Name                 string    `json:"name"`
+	Slug                 string    `json:"slug"`
+	Timezone             string    `json:"timezone"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
+	BusinessDays         []int16   `json:"business_days"`
+	BusinessOpenMinute   int32     `json:"business_open_minute"`
+	BusinessCloseMinute  int32     `json:"business_close_minute"`
+	WidgetWelcome        string    `json:"widget_welcome"`
+	WidgetAllowedOrigins []string  `json:"widget_allowed_origins"`
 }
 
 type PasswordToken struct {

@@ -38,6 +38,23 @@ In development, background jobs (such as sending email) run inside the web
 server (`EMBEDDED_WORKER=true`). In production, run `app worker` as a separate
 process and set `EMBEDDED_WORKER=false`.
 
+### Trying the website chat
+
+Under **Settings → Website chat** you'll find a line of code for your website.
+To try it locally, save this as `test.html` somewhere outside the project:
+
+```html
+<!DOCTYPE html>
+<html><body>
+  <h1>My test shop</h1>
+  <script src="http://localhost:8080/widget.js" data-company="mino-ai" async></script>
+</body></html>
+```
+
+Serve that folder on another port (for example `python3 -m http.server 9000`)
+and open http://localhost:9000/test.html. Messages appear in the **Inbox** as
+they arrive, and replies appear in the chat window straight away.
+
 Run `make help` for every command.
 
 ## Dev services
@@ -68,7 +85,9 @@ internal/
   platform/         config, logging, database, redis
   auth/             passwords, two-step login, roles and permissions
   user/             inviting and managing users
-  org/              company settings: name, time zone, business hours
+  org/              company settings: name, time zone, business hours, widget
+  conversation/     contacts, conversations, messages, assignment
+  realtime/         live-update events (in memory, shared through Redis)
   audit/            the audit log
   server/           router, sessions, middleware, HTTP handlers
   jobs/             background job workers

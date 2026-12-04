@@ -15,6 +15,7 @@ templ Layout(title string) {
 			<link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin/>
 			<link rel="stylesheet" href="/static/css/app.css"/>
 			<script src="/static/js/htmx.min.js" defer></script>
+			<script src="/static/js/app.js" defer></script>
 		</head>
 		<body class="min-h-screen" hx-boost="true">
 			{ children... }
@@ -34,16 +35,24 @@ templ header() {
 // AppLayout is the shell for logged-in pages: header with navigation,
 // the account menu, and any one-time message.
 templ AppLayout(title string, active Nav) {
+	@AppShell(title, active, false) {
+		{ children... }
+	}
+}
+
+// AppShell is AppLayout with a choice of full-width content (the inbox).
+templ AppShell(title string, active Nav, wide bool) {
 	@Layout(title) {
 		<header class="sticky top-0 z-10 border-b border-soft-mist bg-warm-parchment/80 backdrop-blur-md">
-			<div class="mx-auto flex h-16 max-w-[1200px] items-center gap-4 px-6 sm:gap-8">
+			<div class={ "mx-auto flex h-16 items-center gap-4 px-6 sm:gap-8", templ.KV("max-w-[1200px]", !wide) }>
 				<a href="/" class="shrink-0 text-label font-emphasis tracking-tight">MinoChat</a>
 				if v := viewerFrom(ctx); v != nil && v.Must2FA {
 					<div class="flex-1"></div>
 					@accountMenu(v, false)
 				} else if v != nil {
 					<nav class="-mx-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1" aria-label="Main">
-						@navLink("/", "Home", active == NavHome)
+						@inboxLink(active == NavInbox)
+						@navLink("/contacts", "Contacts", active == NavContacts)
 						if v.CanUsers {
 							@navLink("/users", "Users", active == NavUsers)
 						}
@@ -61,7 +70,10 @@ templ AppLayout(title string, active Nav) {
 				}
 			</div>
 		</header>
-		<main class="mx-auto max-w-[1200px] px-6 py-12">
+		if v := viewerFrom(ctx); v != nil && !v.Must2FA {
+			<div hidden data-live-src={ liveURL(ctx) }></div>
+		}
+		<main class={ templ.KV("mx-auto max-w-[1200px] px-6 py-12", !wide) }>
 			if msg := flashFrom(ctx); msg != "" {
 				<div class="mb-8 flex items-center gap-3 rounded-2xl border border-soft-mist bg-paper-white px-4 py-3" role="status">
 					<span class="h-2 w-2 shrink-0 rounded-full bg-royal-violet" aria-hidden="true"></span>
@@ -71,6 +83,22 @@ templ AppLayout(title string, active Nav) {
 			{ children... }
 		</main>
 	}
+}
+
+// inboxLink shows how many conversations nobody has picked up yet, and
+// refreshes itself when the inbox changes.
+templ inboxLink(current bool) {
+	<a
+		href="/inbox"
+		class={ "flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-body-sm",
+			templ.KV("bg-lilac-mist font-emphasis", current), templ.KV("hover:bg-ink-charcoal/5", !current) }
+		if current {
+			aria-current="page"
+		}
+	>
+		Inbox
+		<span hx-get="/inbox/badge" hx-trigger="load, live:inbox from:body" hx-swap="innerHTML"></span>
+	</a>
 }
 
 templ navLink(href, label string, current bool) {

@@ -1,0 +1,378 @@
+package templates
+
+// InboxCounts are the open conversations in each view.
+type InboxCounts struct {
+	Unassigned int64
+	Mine       int64
+	AllOpen    int64
+}
+
+// ConvRow is one conversation in the list.
+type ConvRow struct {
+	ID         string
+	Name       string
+	Preview    string
+	When       string
+	Waiting    bool
+	WaitingFor string // "12 min"
+	Assignee   string
+	Channel    string
+	Selected   bool
+}
+
+// MessageView is one message in a thread.
+type MessageView struct {
+	ID     int64
+	Sender string // "contact", "agent" or "system"
+	Author string
+	Body   string
+	Time   string
+}
+
+// Option is one choice in a select.
+type Option struct {
+	Value string
+	Label string
+}
+
+// PrevConversation is an earlier conversation with the same contact.
+type PrevConversation struct {
+	ID      string
+	When    string
+	Closed  bool
+	Preview string
+	Current bool
+}
+
+// ConversationView is the open conversation and its contact.
+type ConversationView struct {
+	ID           string
+	ContactID    string
+	Name         string
+	Email        string
+	Channel      string
+	Closed       bool
+	Started      string
+	AssigneeID   string
+	AssigneeName string
+	// Supervisors and admins pick anyone; agents get take/let-go buttons.
+	CanAssignOthers bool
+	Assignees       []Option
+	IsMine          bool
+	Messages        []MessageView
+	ContactForm     Form
+	Previous        []PrevConversation
+}
+
+// InboxView is the whole inbox page.
+type InboxView struct {
+	View     string
+	Counts   InboxCounts
+	List     []ConvRow
+	Selected *ConversationView
+}
+
+func inboxURL(view, id string) string {
+	u := "/inbox"
+	if id != "" {
+		u += "/" + id
+	}
+	return u + "?view=" + view
+}
+
+func listURL(view, selected string) string {
+	return "/inbox/list?view=" + view + "&selected=" + selected
+}
+
+templ InboxPage(v InboxView) {
+	@AppShell("Inbox", NavInbox, true) {
+		<div class="grid h-[calc(100dvh-4rem)] grid-cols-1 lg:grid-cols-[340px_1fr] xl:grid-cols-[340px_1fr_300px]">
+			<aside
+				class={ "min-h-0 flex-col border-r border-soft-mist bg-warm-parchment", templ.KV("hidden lg:flex", v.Selected != nil), templ.KV("flex", v.Selected == nil) }
+				aria-label="Conversations"
+			>
+				<div
+					id="conv-list"
+					class="flex min-h-0 flex-1 flex-col"
+					hx-get={ listURL(v.View, selectedID(v)) }
+					hx-trigger="live:inbox from:body"
+					hx-swap="innerHTML"
+					hx-sync="this:queue last"
+				>
+					@ConversationList(v)
+				</div>
+			</aside>
+			if v.Selected != nil {
+				@conversationPane(v.View, *v.Selected)
+				@contactPanel(*v.Selected)
+			} else {
+				<section class="hidden items-center justify-center p-12 text-center lg:flex xl:col-span-2">
+					<div class="max-w-sm">
+						<p class="text-subheading">Pick a conversation</p>
+						<p class="mt-2 text-stone-gray">New messages from your website chat appear here as they arrive.</p>
+					</div>
+				</section>
+			}
+		</div>
+	}
+}
+
+func selectedID(v InboxView) string {
+	if v.Selected == nil {
+		return ""
+	}
+	return v.Selected.ID
+}
+
+// ConversationList is the view tabs and the list; it refreshes itself.
+templ ConversationList(v InboxView) {
+	<nav class="flex gap-1 overflow-x-auto border-b border-soft-mist px-3 py-3" aria-label="Inbox views">
+		@viewTab(v, "unassigned", "Unassigned", v.Counts.Unassigned)
+		@viewTab(v, "mine", "Mine", v.Counts.Mine)
+		@viewTab(v, "all", "All open", v.Counts.AllOpen)
+		@viewTab(v, "closed", "Closed", -1)
+	</nav>
+	<ul class="min-h-0 flex-1 overflow-y-auto" role="list">
+		for _, c := range v.List {
+			<li>
+				<a
+					href={ templ.SafeURL(inboxURL(v.View, c.ID)) }
+					class={ "block border-b border-soft-mist px-4 py-3 hover:bg-paper-white", templ.KV("bg-paper-white shadow-subtle", c.Selected) }
+					if c.Selected {
+						aria-current="true"
+					}
+				>
+					<div class="flex items-baseline justify-between gap-3">
+						<span class={ "truncate", templ.KV("font-emphasis", c.Waiting) }>{ c.Name }</span>
+						<span class="shrink-0 text-caption tabular-nums text-stone-gray">{ c.When }</span>
+					</div>
+					<p class="mt-0.5 truncate text-body-sm text-stone-gray">{ c.Preview }</p>
+					<div class="mt-1.5 flex flex-wrap items-center gap-2 text-caption text-stone-gray">
+						if c.Waiting {
+							<span class="status status-down">Waiting { c.WaitingFor }</span>
+						}
+						if c.Assignee != "" {
+							<span>{ c.Assignee }</span>
+						}
+					</div>
+				</a>
+			</li>
+		}
+		if len(v.List) == 0 {
+			<li class="px-4 py-10 text-center text-body-sm text-stone-gray">{ emptyListText(v.View) }</li>
+		}
+	</ul>
+}
+
+func emptyListText(view string) string {
+	switch view {
+	case "unassigned":
+		return "Nobody is waiting for an agent."
+	case "mine":
+		return "No open conversations are assigned to you."
+	case "closed":
+		return "No closed conversations yet."
+	}
+	return "No open conversations."
+}
+
+templ viewTab(v InboxView, view, label string, count int64) {
+	<a
+		href={ templ.SafeURL(inboxURL(view, "")) }
+		class={ "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-body-sm",
+			templ.KV("bg-lilac-mist font-emphasis", v.View == view), templ.KV("hover:bg-ink-charcoal/5", v.View != view) }
+		if v.View == view {
+			aria-current="page"
+		}
+	>
+		{ label }
+		if count > 0 {
+			<span class="tabular-nums text-stone-gray">{ i64toa(count) }</span>
+		}
+	</a>
+}
+
+// InboxBadge is the count next to Inbox in the header.
+templ InboxBadge(n int64) {
+	if n > 0 {
+		<span class="rounded-full bg-midnight-wine px-1.5 py-0.5 text-caption font-emphasis tabular-nums leading-none text-paper-white" aria-label={ i64toa(n) + " unassigned" }>{ i64toa(n) }</span>
+	}
+}
+
+templ conversationPane(view string, c ConversationView) {
+	<section class="flex min-h-0 flex-col bg-paper-white" aria-label="Conversation">
+		<div
+			id="conv-header"
+			hx-get={ "/inbox/" + c.ID + "/header?view=" + view }
+			hx-trigger="live:conversation from:body"
+			hx-swap="innerHTML"
+		>
+			@ConversationHeader(view, c)
+		</div>
+		<div
+			id="thread"
+			class="min-h-0 flex-1 overflow-y-auto bg-warm-parchment/50 px-4 py-6 sm:px-8"
+			data-scroll-bottom
+			hx-get={ "/inbox/" + c.ID + "/thread" }
+			hx-trigger="live:message from:body"
+			hx-swap="innerHTML"
+			hx-sync="this:queue last"
+			aria-live="polite"
+		>
+			@Thread(c.Messages, false)
+		</div>
+		@composer(c)
+	</section>
+}
+
+// ConversationHeader is the contact name, assignment and close/reopen.
+templ ConversationHeader(view string, c ConversationView) {
+	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-soft-mist px-4 py-3 sm:px-6">
+		<div class="min-w-0">
+			<a href={ templ.SafeURL(inboxURL(view, "")) } class="link text-body-sm lg:hidden">← Inbox</a>
+			<h1 class="truncate text-label font-emphasis">{ c.Name }</h1>
+			<p class="text-body-sm text-stone-gray">
+				{ c.Channel } · Started { c.Started }
+				if c.Closed {
+					· <span class="font-emphasis">Closed</span>
+				}
+			</p>
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			if c.CanAssignOthers {
+				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") } class="flex items-center gap-2">
+					<input type="hidden" name="view" value={ view }/>
+					<label for="assignee" class="sr-only">Assigned to</label>
+					<select id="assignee" name="assignee" class="input h-9 w-48 text-body-sm">
+						<option value="" selected?={ c.AssigneeID == "" }>Unassigned</option>
+						for _, o := range c.Assignees {
+							<option value={ o.Value } selected?={ o.Value == c.AssigneeID }>{ o.Label }</option>
+						}
+					</select>
+					<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Assign</button>
+				</form>
+			} else if c.AssigneeID == "" {
+				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") }>
+					<input type="hidden" name="view" value={ view }/>
+					<input type="hidden" name="assignee" value="me"/>
+					<button type="submit" class="btn btn-secondary h-9">Assign to me</button>
+				</form>
+			} else if c.IsMine {
+				<span class="text-body-sm text-stone-gray">Assigned to you</span>
+				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") }>
+					<input type="hidden" name="view" value={ view }/>
+					<input type="hidden" name="assignee" value=""/>
+					<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Unassign</button>
+				</form>
+			} else {
+				<span class="text-body-sm text-stone-gray">Assigned to { c.AssigneeName }</span>
+			}
+			<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + closeAction(c.Closed)) }>
+				<input type="hidden" name="view" value={ view }/>
+				if c.Closed {
+					<button type="submit" class="btn btn-secondary h-9">Reopen</button>
+				} else {
+					<button type="submit" class="btn btn-primary h-9">Close</button>
+				}
+			</form>
+		</div>
+	</div>
+}
+
+func closeAction(closed bool) string {
+	if closed {
+		return "/reopen"
+	}
+	return "/close"
+}
+
+// Thread lists the messages. forCustomer flips which side is "ours".
+templ Thread(msgs []MessageView, forCustomer bool) {
+	<ol class="mx-auto flex max-w-3xl flex-col gap-3">
+		for _, m := range msgs {
+			if m.Sender == "system" {
+				<li class="mx-auto max-w-[90%] rounded-lg border border-soft-mist bg-paper-white px-3 py-2 text-center text-body-sm text-stone-gray">
+					<p class="whitespace-pre-line">{ m.Body }</p>
+					<p class="mt-1 text-caption">Automatic reply · { m.Time }</p>
+				</li>
+			} else if (m.Sender == "agent") != forCustomer {
+				<li class="ml-auto max-w-[80%]">
+					<div class="whitespace-pre-line break-words rounded-2xl rounded-br-md bg-midnight-wine px-4 py-2.5 text-paper-white">{ m.Body }</div>
+					<p class="mt-1 text-right text-caption text-stone-gray">{ m.Author } · { m.Time }</p>
+				</li>
+			} else {
+				<li class="mr-auto max-w-[80%]">
+					<div class="whitespace-pre-line break-words rounded-2xl rounded-bl-md border border-soft-mist bg-paper-white px-4 py-2.5">{ m.Body }</div>
+					<p class="mt-1 text-caption text-stone-gray">{ m.Author } · { m.Time }</p>
+				</li>
+			}
+		}
+	</ol>
+}
+
+templ composer(c ConversationView) {
+	if c.Closed {
+		<div class="border-t border-soft-mist px-6 py-4 text-center text-body-sm text-stone-gray">
+			This conversation is closed. If the customer writes again, a new conversation starts.
+		</div>
+	} else {
+		<form
+			class="border-t border-soft-mist bg-paper-white px-4 py-3 sm:px-6"
+			hx-post={ "/inbox/" + c.ID + "/messages" }
+			hx-target="find [data-form-error]"
+			hx-swap="innerHTML"
+			data-reset-on-success
+		>
+			<label for="reply" class="sr-only">Reply to { c.Name }</label>
+			<div class="flex items-end gap-3">
+				<textarea
+					id="reply"
+					name="body"
+					rows="2"
+					required
+					maxlength="4000"
+					class="input h-auto min-h-[3rem] flex-1 resize-y py-2"
+					placeholder={ "Reply to " + c.Name + "…" }
+					data-enter-submits
+				></textarea>
+				<button type="submit" class="btn btn-primary">Send</button>
+			</div>
+			<p class="hint mt-1.5" data-form-error role="alert"></p>
+		</form>
+	}
+}
+
+templ contactPanel(c ConversationView) {
+	<aside class="hidden min-h-0 overflow-y-auto border-l border-soft-mist bg-warm-parchment p-5 xl:block" aria-label="Contact">
+		<h2 class="text-label font-emphasis">Contact</h2>
+		<form method="post" action={ templ.SafeURL("/contacts/" + c.ContactID) } class="mt-4 space-y-4" novalidate>
+			<input type="hidden" name="back" value={ "/inbox/" + c.ID }/>
+			@FormError(c.ContactForm)
+			@Field(c.ContactForm, FieldOpts{Name: "name", Label: "Name", MaxLength: 100, Autocomplete: "off"})
+			@Field(c.ContactForm, FieldOpts{Name: "email", Label: "Email", Type: "email", Autocomplete: "off"})
+			<button type="submit" class="btn btn-secondary h-9">Save contact</button>
+		</form>
+		<h2 class="mt-8 text-label font-emphasis">Conversations</h2>
+		<ul class="mt-3 space-y-2">
+			for _, p := range c.Previous {
+				<li>
+					<a
+						href={ templ.SafeURL("/inbox/" + p.ID + "?view=all") }
+						class={ "block rounded-lg border border-soft-mist bg-paper-white px-3 py-2 text-body-sm hover:border-ink-charcoal/30", templ.KV("shadow-subtle", p.Current) }
+					>
+						<span class="flex justify-between gap-2 text-caption text-stone-gray">
+							<span class="tabular-nums">{ p.When }</span>
+							if p.Closed {
+								<span>Closed</span>
+							} else {
+								<span>Open</span>
+							}
+						</span>
+						<span class="mt-0.5 block truncate">{ p.Preview }</span>
+					</a>
+				</li>
+			}
+		</ul>
+		<p class="mt-6 text-body-sm"><a href={ templ.SafeURL("/contacts/" + c.ContactID) } class="link">Open contact page</a></p>
+	</aside>
+}

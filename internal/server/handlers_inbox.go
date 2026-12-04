@@ -1,0 +1,456 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/org"
+	"github.com/wsbkhairulazryy/minochat/internal/store"
+	"github.com/wsbkhairulazryy/minochat/web/templates"
+)
+
+var inboxViews = map[string]bool{"unassigned": true, "mine": true, "all": true, "closed": true}
+
+func inboxView(r *http.Request) string {
+	if v := r.URL.Query().Get("view"); inboxViews[v] {
+		return v
+	}
+	if v := r.PostFormValue("view"); inboxViews[v] {
+		return v
+	}
+	return "unassigned"
+}
+
+// shortTime is "14:05" today, "Mon 14:05" this week, otherwise "4 Dec".
+func shortTime(r *http.Request, t time.Time) string {
+	loc := org.Location(currentOrg(r.Context()).Timezone)
+	t, now := t.In(loc), time.Now().In(loc)
+	switch {
+	case t.YearDay() == now.YearDay() && t.Year() == now.Year():
+		return t.Format("15:04")
+	case now.Sub(t) < 6*24*time.Hour:
+		return t.Format("Mon 15:04")
+	case t.Year() == now.Year():
+		return t.Format("2 Jan")
+	}
+	return t.Format("2 Jan 2006")
+}
+
+// waitedFor is "just now", "12 min", "3 h" or "2 d".
+func waitedFor(since time.Time) string {
+	d := time.Since(since)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d d", int(d.Hours()/24))
+}
+
+func channelLabel(c store.ChannelType) string {
+	switch c {
+	case store.ChannelTypeWebchat:
+		return "Website chat"
+	case store.ChannelTypeWhatsapp:
+		return "WhatsApp"
+	}
+	return string(c)
+}
+
+func (s *Server) inboxView(r *http.Request, view string, selected *uuid.UUID) (templates.InboxView, error) {
+	ctx := r.Context()
+	u := currentUser(ctx)
+	v := templates.InboxView{View: view}
+	counts, err := s.Conversations.Counts(ctx, u)
+	if err != nil {
+		return v, err
+	}
+	v.Counts = templates.InboxCounts{Unassigned: counts.Unassigned, Mine: counts.Mine, AllOpen: counts.AllOpen}
+	list, err := s.Conversations.List(ctx, u, view)
+	if err != nil {
+		return v, err
+	}
+	for _, c := range list {
+		row := templates.ConvRow{
+			ID: c.ID.String(), Name: conversation.DisplayName(c.ContactName, c.ContactID),
+			Preview: c.LastMessagePreview, When: shortTime(r, c.LastMessageAt),
+			Assignee: c.AssigneeName, Channel: channelLabel(c.Channel),
+			Selected: selected != nil && *selected == c.ID,
+		}
+		if c.WaitingSince != nil && c.Status == store.ConversationStatusOpen {
+			row.Waiting, row.WaitingFor = true, waitedFor(*c.WaitingSince)
+		}
+		v.List = append(v.List, row)
+	}
+	return v, nil
+}
+
+func messageViews(r *http.Request, msgs []store.ListMessagesRow, contactName string, forCustomer bool, company string) []templates.MessageView {
+	out := make([]templates.MessageView, len(msgs))
+	for i, m := range msgs {
+		author := contactName
+		switch m.Sender {
+		case store.MessageSenderAgent:
+			author = m.SenderName
+			if forCustomer {
+				author = firstWord(m.SenderName) + " from " + company
+			}
+		case store.MessageSenderSystem:
+			author = company
+		case store.MessageSenderContact:
+			if forCustomer {
+				author = "You"
+			}
+		}
+		out[i] = templates.MessageView{ID: m.ID, Sender: string(m.Sender), Author: author, Body: m.Body, Time: shortTime(r, m.CreatedAt)}
+	}
+	return out
+}
+
+func firstWord(s string) string {
+	if i := strings.IndexByte(s, ' '); i > 0 {
+		return s[:i]
+	}
+	if s == "" {
+		return "Our team"
+	}
+	return s
+}
+
+// conversationView loads everything the conversation pane shows.
+func (s *Server) conversationView(r *http.Request, id uuid.UUID) (templates.ConversationView, error) {
+	ctx := r.Context()
+	u := currentUser(ctx)
+	c, err := s.Conversations.Get(ctx, u, id)
+	if err != nil {
+		return templates.ConversationView{}, err
+	}
+	name := conversation.DisplayName(c.ContactName, c.ContactID)
+	v := templates.ConversationView{
+		ID: c.ID.String(), ContactID: c.ContactID.String(), Name: name, Email: c.ContactEmail,
+		Channel: channelLabel(c.Channel), Closed: c.Status == store.ConversationStatusClosed,
+		Started: displayTime(r, c.CreatedAt), AssigneeName: c.AssigneeName,
+		CanAssignOthers: u.Role != store.UserRoleAgent,
+		IsMine:          c.AssigneeID != nil && *c.AssigneeID == u.ID,
+		ContactForm:     templates.Form{Values: map[string]string{"name": c.ContactName, "email": c.ContactEmail}},
+	}
+	if c.AssigneeID != nil {
+		v.AssigneeID = c.AssigneeID.String()
+	}
+	if v.CanAssignOthers {
+		users, err := s.Users.List(ctx, u.OrganizationID)
+		if err != nil {
+			return v, err
+		}
+		for _, au := range users {
+			if au.Status == store.UserStatusActive && au.PasswordHash != nil {
+				v.Assignees = append(v.Assignees, templates.Option{Value: au.ID.String(), Label: au.Name})
+			}
+		}
+	}
+	msgs, err := s.Conversations.Messages(ctx, id)
+	if err != nil {
+		return v, err
+	}
+	v.Messages = messageViews(r, msgs, name, false, currentOrg(ctx).Name)
+	convs, err := s.Queries.ListContactConversations(ctx, c.ContactID)
+	if err != nil {
+		return v, err
+	}
+	for _, p := range convs {
+		v.Previous = append(v.Previous, templates.PrevConversation{
+			ID: p.ID.String(), When: shortTime(r, p.CreatedAt), Closed: p.Status == store.ConversationStatusClosed,
+			Preview: p.LastMessagePreview, Current: p.ID == c.ID,
+		})
+	}
+	return v, nil
+}
+
+func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
+	v, err := s.inboxView(r, inboxView(r), nil)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, templates.InboxPage(v))
+}
+
+// convID reads the conversation in the URL; it writes a 404 and returns
+// false if there's no such conversation in the user's organization.
+func (s *Server) convID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err == nil {
+		_, err = s.Conversations.Get(r.Context(), currentUser(r.Context()), id)
+	}
+	if err != nil && (errors.Is(err, conversation.ErrNotFound) || id == uuid.Nil) {
+		s.renderError(w, r, http.StatusNotFound, "Conversation not found", "It may belong to another company, or the link may be wrong.")
+		return id, false
+	}
+	if err != nil {
+		s.serverError(w, r, err)
+		return id, false
+	}
+	return id, true
+}
+
+func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	v, err := s.inboxView(r, inboxView(r), &id)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	cv, err := s.conversationView(r, id)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	v.Selected = &cv
+	ctx := templates.WithLiveURL(r.Context(), "/live?conversation="+id.String())
+	s.render(w, r.WithContext(ctx), http.StatusOK, templates.InboxPage(v))
+}
+
+func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
+	var selected *uuid.UUID
+	if id, err := uuid.Parse(r.URL.Query().Get("selected")); err == nil {
+		selected = &id
+	}
+	v, err := s.inboxView(r, inboxView(r), selected)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, templates.ConversationList(v))
+}
+
+func (s *Server) handleInboxBadge(w http.ResponseWriter, r *http.Request) {
+	counts, err := s.Conversations.Counts(r.Context(), currentUser(r.Context()))
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, templates.InboxBadge(counts.Unassigned))
+}
+
+func (s *Server) handleConversationHeader(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	cv, err := s.conversationView(r, id)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, templates.ConversationHeader(inboxView(r), cv))
+}
+
+func (s *Server) handleThread(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	cv, err := s.conversationView(r, id)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, templates.Thread(cv.Messages, false))
+}
+
+// handleReply sends an agent's message. It answers 204 and asks the page to
+// refresh the thread; problems come back as a short message for the form.
+func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	err := s.Conversations.Reply(ctx, currentUser(ctx), id, r.PostFormValue("body"))
+	var fe *auth.FieldError
+	switch {
+	case errors.As(err, &fe):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(templateEscape(fe.Message)))
+		return
+	case errors.Is(err, conversation.ErrClosed):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte("This conversation was closed. Reopen it to reply."))
+		return
+	case err != nil:
+		s.Log.Error("reply failed", "err", err)
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte("Your message wasn't sent. Please try again."))
+		return
+	}
+	w.Header().Set("HX-Trigger", "live:message")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAssign(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	u := currentUser(ctx)
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	var assignee *uuid.UUID
+	switch v := r.PostFormValue("assignee"); v {
+	case "":
+	case "me":
+		assignee = &u.ID
+	default:
+		a, err := uuid.Parse(v)
+		if err != nil {
+			s.flash(ctx, "Choose someone to assign it to.")
+			s.redirect(w, r, inboxURL(r, id))
+			return
+		}
+		assignee = &a
+	}
+	err := s.Conversations.Assign(ctx, u, id, assignee)
+	switch {
+	case errors.Is(err, conversation.ErrForbidden):
+		s.flash(ctx, "You can take unassigned conversations or let go of your own. A supervisor can reassign others.")
+	case err != nil:
+		s.serverError(w, r, err)
+		return
+	}
+	s.redirect(w, r, inboxURL(r, id))
+}
+
+func (s *Server) handleCloseConversation(closed bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		id, ok := s.convID(w, r)
+		if !ok {
+			return
+		}
+		if err := s.Conversations.SetClosed(ctx, currentUser(ctx), id, closed); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		if closed {
+			s.flash(ctx, "Conversation closed.")
+		} else {
+			s.flash(ctx, "Conversation reopened.")
+		}
+		s.redirect(w, r, inboxURL(r, id))
+	}
+}
+
+func inboxURL(r *http.Request, id uuid.UUID) string {
+	return "/inbox/" + id.String() + "?view=" + inboxView(r)
+}
+
+// templateEscape escapes text written straight into an HTML response.
+func templateEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;").Replace(s)
+}
+
+// ---- contacts -----------------------------------------------------------------
+
+func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	list, err := s.Queries.ListContacts(ctx, store.ListContactsParams{OrganizationID: currentUser(ctx).OrganizationID, Search: q})
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	rows := make([]templates.ContactRow, len(list))
+	for i, c := range list {
+		email := ""
+		if c.Email != nil {
+			email = *c.Email
+		}
+		rows[i] = templates.ContactRow{
+			ID: c.ID.String(), Name: conversation.DisplayName(c.Name, c.ID), Email: email,
+			LastSeen: displayTime(r, c.LastSeenAt), Conversations: c.ConversationCount,
+		}
+	}
+	s.render(w, r, http.StatusOK, templates.ContactsPage(rows, q))
+}
+
+func (s *Server) loadContact(w http.ResponseWriter, r *http.Request) (store.Contact, bool) {
+	ctx := r.Context()
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	var c store.Contact
+	if err == nil {
+		c, err = s.Queries.GetContact(ctx, store.GetContactParams{ID: id, OrganizationID: currentUser(ctx).OrganizationID})
+	}
+	if err != nil {
+		s.renderError(w, r, http.StatusNotFound, "Contact not found", "It may belong to another company, or the link may be wrong.")
+		return c, false
+	}
+	return c, true
+}
+
+func (s *Server) renderContact(w http.ResponseWriter, r *http.Request, status int, c store.Contact, f templates.Form) {
+	convs, err := s.Queries.ListContactConversations(r.Context(), c.ID)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	var prev []templates.PrevConversation
+	for _, p := range convs {
+		prev = append(prev, templates.PrevConversation{
+			ID: p.ID.String(), When: displayTime(r, p.CreatedAt), Closed: p.Status == store.ConversationStatusClosed, Preview: p.LastMessagePreview,
+		})
+	}
+	s.render(w, r, status, templates.ContactPage(c.ID.String(), conversation.DisplayName(c.Name, c.ID), f, prev, displayTime(r, c.CreatedAt)))
+}
+
+func (s *Server) handleContact(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.loadContact(w, r)
+	if !ok {
+		return
+	}
+	email := ""
+	if c.Email != nil {
+		email = *c.Email
+	}
+	s.renderContact(w, r, http.StatusOK, c, templates.Form{Values: map[string]string{"name": c.Name, "email": email}})
+}
+
+func (s *Server) handleContactUpdate(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c, ok := s.loadContact(w, r)
+	if !ok {
+		return
+	}
+	f := formFrom(r, "name", "email")
+	back := safeNext(r.PostFormValue("back"))
+	_, err := s.Conversations.UpdateContact(ctx, currentUser(ctx), c.ID, f.Value("name"), f.Value("email"))
+	var fe *auth.FieldError
+	if errors.As(err, &fe) {
+		if strings.HasPrefix(back, "/inbox/") {
+			s.flash(ctx, "Contact not saved: "+fe.Message)
+			s.redirect(w, r, back)
+			return
+		}
+		f.SetError(fe.Field, fe.Message)
+		s.renderContact(w, r, http.StatusUnprocessableEntity, c, f)
+		return
+	}
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.flash(ctx, "Contact saved.")
+	s.redirect(w, r, back)
+}
