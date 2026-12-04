@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,6 +29,7 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/database"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
@@ -65,8 +65,8 @@ func (o *fakeOutbox) count(to string) int {
 
 var linkPattern = regexp.MustCompile(`https?://\S+`)
 
-// linkFor returns the path of the newest link emailed to the address.
-func (o *fakeOutbox) linkFor(t *testing.T, to string) string {
+// token returns the token from the newest link emailed to the address.
+func (o *fakeOutbox) token(t *testing.T, to string) string {
 	t.Helper()
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -76,11 +76,47 @@ func (o *fakeOutbox) linkFor(t *testing.T, to string) string {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return u.RequestURI()
+			return u.Query().Get("token")
 		}
 	}
 	t.Fatalf("no email to %s", to)
 	return ""
+}
+
+// fakeBreaches says one known password was in a breach.
+type fakeBreaches struct{}
+
+const breachedPassword = "breached passphrase"
+
+func (fakeBreaches) Breached(_ context.Context, pw string) (bool, error) {
+	return pw == breachedPassword, nil
+}
+
+// clock is a test clock for two-step codes. Each code a test asks for comes
+// from a new 30-second step, so codes never collide with the "each code
+// works once" rule.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) nextCode(t *testing.T, secret string) string {
+	t.Helper()
+	c.mu.Lock()
+	c.t = c.t.Add(30 * time.Second)
+	at := c.t
+	c.mu.Unlock()
+	code, err := totp.GenerateCodeCustom(secret, at, totp.ValidateOpts{Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
 }
 
 type env struct {
@@ -89,6 +125,7 @@ type env struct {
 	pool   *pgxpool.Pool
 	outbox *fakeOutbox
 	auth   *auth.Service
+	clock  *clock
 }
 
 // newEnv creates a fresh database, migrates it and starts the server.
@@ -126,9 +163,10 @@ func newEnv(t *testing.T) *env {
 	_, _ = rand.Read(key)
 	box, _ := secretbox.New(base64.StdEncoding.EncodeToString(key))
 	outbox := &fakeOutbox{}
+	clk := &clock{t: time.Now()}
 	authSvc := auth.NewService(auth.Deps{
-		Pool: pool, Box: box, Limiter: ratelimit.NewMemory(), Outbox: outbox,
-		BaseURL: "http://minochat.test", Log: log,
+		Pool: pool, Box: box, Limiter: ratelimit.NewMemory(), Outbox: outbox, Breach: fakeBreaches{},
+		BaseURL: "http://minochat.test", Log: log, Now: clk.now,
 	})
 	srv := New(Deps{
 		Log: log, Version: "test",
@@ -136,6 +174,7 @@ func newEnv(t *testing.T) *env {
 		Queries:  store.New(pool),
 		Auth:     authSvc,
 		Users:    user.NewService(pool, authSvc),
+		Org:      org.NewService(pool),
 	})
 	ts := httptest.NewServer(srv.Routes())
 
@@ -145,7 +184,7 @@ func newEnv(t *testing.T) *env {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc}
+	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk}
 }
 
 // browser is an HTTP client with its own cookies.
@@ -189,24 +228,65 @@ func (b *browser) post(path string, fields ...string) page {
 	b.t.Helper()
 	form := url.Values{}
 	for i := 0; i+1 < len(fields); i += 2 {
-		form.Set(fields[i], fields[i+1])
+		form.Add(fields[i], fields[i+1])
 	}
 	req, _ := http.NewRequest(http.MethodPost, b.env.url+path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	return b.do(req)
 }
 
+// login gives the password only.
 func (b *browser) login(email, password string) page {
 	b.t.Helper()
 	return b.post("/login", "email", email, "password", password)
+}
+
+// fullLogin gives the password and then a fresh two-step code.
+func (b *browser) fullLogin(email, password, secret string) page {
+	b.t.Helper()
+	expect(b.t, b.login(email, password), 200, "/login/2fa", "Enter your code")
+	return b.post("/login/2fa", "code", b.env.clock.nextCode(b.t, secret))
+}
+
+var secretPattern = regexp.MustCompile(`select-all break-all font-mono text-body-sm">([A-Z2-7 ]+)<`)
+var recoveryPattern = regexp.MustCompile(`<li class="select-all">([a-z0-9]{5}-[a-z0-9]{5})</li>`)
+
+// setup2FA completes the two-step setup page and returns the secret and the
+// recovery codes. Pass the password when moving to a new phone.
+func (b *browser) setup2FA(password string) (string, []string) {
+	b.t.Helper()
+	p := b.get("/account/2fa/setup")
+	expect(b.t, p, 200, "/account/2fa/setup", "Scan this code")
+	m := secretPattern.FindStringSubmatch(p.body)
+	if m == nil {
+		b.t.Fatal("secret not shown")
+	}
+	secret := strings.ReplaceAll(m[1], " ", "")
+	fields := []string{"code", b.env.clock.nextCode(b.t, secret)}
+	if password != "" {
+		fields = append(fields, "password", password)
+	}
+	done := b.post("/account/2fa/setup", fields...)
+	expect(b.t, done, 200, "/account/recovery-codes", "Save your recovery codes")
+	var codes []string
+	for _, c := range recoveryPattern.FindAllStringSubmatch(done.body, -1) {
+		codes = append(codes, c[1])
+	}
+	if len(codes) != 10 {
+		b.t.Fatalf("got %d recovery codes, want 10", len(codes))
+	}
+	return secret, codes
 }
 
 func expect(t *testing.T, p page, status int, path, text string) {
 	t.Helper()
 	if p.status != status || (path != "" && p.path != path) || (text != "" && !p.has(text)) {
 		snippet := p.body
-		if len(snippet) > 600 {
-			snippet = snippet[:600]
+		if i := strings.Index(snippet, "<main"); i > 0 {
+			snippet = snippet[i:]
+		}
+		if len(snippet) > 700 {
+			snippet = snippet[:700]
 		}
 		t.Fatalf("got status %d at %s, want %d at %s containing %q\n%s", p.status, p.path, status, path, text, snippet)
 	}
@@ -215,11 +295,11 @@ func expect(t *testing.T, p page, status int, path, text string) {
 const adminEmail = "amina@minochat.test"
 const adminPassword = "a long admin passphrase"
 
-// newAdmin creates the first admin through the bootstrap link, like
-// `app create-admin` followed by opening the link.
-func (e *env) newAdmin() *browser {
+// newAdmin creates the first admin like `app create-admin`, opens the link,
+// sets the password, logs in and completes the required two-step setup.
+func (e *env) newAdmin() (*browser, string) {
 	e.t.Helper()
-	link, err := e.auth.CreateAdmin(context.Background(), "MinoChat Sdn Bhd", "Amina Rahman", adminEmail)
+	link, err := e.auth.CreateAdmin(context.Background(), "Mino.AI", "Amina Rahman", adminEmail)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -229,8 +309,10 @@ func (e *env) newAdmin() *browser {
 	token := u.Query().Get("token")
 	expect(e.t, b.post("/reset-password", "token", token, "password", adminPassword, "confirm", adminPassword),
 		200, "/login", "Your password is set")
-	expect(e.t, b.login(adminEmail, adminPassword), 200, "/", "Hello, Amina")
-	return b
+	expect(e.t, b.login(adminEmail, adminPassword), 200, "/account/2fa/setup", "requires it for everyone")
+	secret, _ := b.setup2FA("")
+	expect(e.t, b.get("/"), 200, "/", "Hello, Amina")
+	return b, secret
 }
 
 func TestLoginLogout(t *testing.T) {
@@ -240,14 +322,20 @@ func TestLoginLogout(t *testing.T) {
 	expect(t, b.get("/"), 200, "/login", "Log in to MinoChat")
 	expect(t, b.get("/users"), 200, "/login", "")
 
-	admin := e.newAdmin()
+	admin, secret := e.newAdmin()
 
 	expect(t, b.login(adminEmail, "wrong password!!"), 422, "/login", "don&#39;t match")
 	expect(t, b.login("nobody@minochat.test", "whatever password"), 422, "/login", "don&#39;t match")
 
-	// Logging in returns to the page that was asked for.
-	expect(t, b.post("/login", "email", adminEmail, "password", adminPassword, "next", "/users"), 200, "/users", "Amina Rahman")
-	expect(t, b.post("/login", "email", adminEmail, "password", adminPassword, "next", "https://evil.example"), 200, "/", "")
+	// The password alone doesn't log you in.
+	expect(t, b.login(adminEmail, adminPassword), 200, "/login/2fa", "")
+	expect(t, b.get("/"), 200, "/login", "")
+
+	// Logging in returns to the page that was asked for, never another site.
+	expect(t, b.post("/login", "email", adminEmail, "password", adminPassword, "next", "/users"), 200, "/login/2fa", "")
+	expect(t, b.post("/login/2fa", "code", e.clock.nextCode(t, secret)), 200, "/users", "Amina Rahman")
+	expect(t, b.post("/login", "email", adminEmail, "password", adminPassword, "next", "https://evil.example"), 200, "/login/2fa", "")
+	expect(t, b.post("/login/2fa", "code", e.clock.nextCode(t, secret)), 200, "/", "")
 
 	expect(t, admin.get("/audit"), 200, "/audit", "Failed login")
 	expect(t, admin.get("/audit"), 200, "/audit", "Reason: wrong password")
@@ -266,9 +354,38 @@ func TestLoginRateLimit(t *testing.T) {
 	expect(t, b.login(adminEmail, adminPassword), 429, "/login", "Too many attempts")
 }
 
+func TestTwoFactorRequired(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.newAdmin()
+	expect(t, admin.post("/users", "name", "Ben Tan", "email", "ben@minochat.test", "role", "agent"), 200, "/users", "")
+
+	ben := e.browser()
+	token := e.outbox.token(t, "ben@minochat.test")
+	expect(t, ben.post("/reset-password", "token", token, "password", "bens passphrase", "confirm", "bens passphrase"), 200, "/login", "")
+
+	// Until two-step login is set up, every page leads to the setup page,
+	// and the menu offers only logging out.
+	setup := ben.login("ben@minochat.test", "bens passphrase")
+	expect(t, setup, 200, "/account/2fa/setup", "requires it for everyone")
+	if setup.has(`href="/account"`) || setup.has(`aria-label="Main"`) {
+		t.Error("navigation shown before two-step setup")
+	}
+	expect(t, ben.get("/"), 200, "/account/2fa/setup", "")
+	expect(t, ben.get("/account"), 200, "/account/2fa/setup", "")
+	expect(t, ben.post("/account/password", "current_password", "bens passphrase"), 200, "/account/2fa/setup", "")
+
+	ben.setup2FA("")
+	expect(t, ben.get("/"), 200, "/", "Hello, Ben")
+	acct := ben.get("/account")
+	expect(t, acct, 200, "/account", "Required for everyone")
+	if acct.has("/account/2fa/disable") {
+		t.Error("two-step login can still be turned off")
+	}
+}
+
 func TestInviteRolesAndDisable(t *testing.T) {
 	e := newEnv(t)
-	admin := e.newAdmin()
+	admin, _ := e.newAdmin()
 
 	// Validation errors are shown on the form.
 	expect(t, admin.post("/users", "name", "", "email", "not-an-email", "role", "agent"), 422, "", "Enter a name")
@@ -282,26 +399,28 @@ func TestInviteRolesAndDisable(t *testing.T) {
 	agent := e.browser()
 	expect(t, agent.login("ben@minochat.test", "anything at all"), 422, "", "")
 
-	link := e.outbox.linkFor(t, "ben@minochat.test")
+	token := e.outbox.token(t, "ben@minochat.test")
+	link := "/reset-password?token=" + url.QueryEscape(token)
 	expect(t, agent.get(link), 200, "", "Welcome, Ben Tan")
-	token := strings.TrimPrefix(link, "/reset-password?token=")
-	token, _ = url.QueryUnescape(token)
 	expect(t, agent.post("/reset-password", "token", token, "password", "short", "confirm", "short"), 422, "", "at least 12")
 	expect(t, agent.post("/reset-password", "token", token, "password", "bens passphrase", "confirm", "different one"), 422, "", "match")
+	expect(t, agent.post("/reset-password", "token", token, "password", breachedPassword, "confirm", breachedPassword), 422, "", "data breach")
 	expect(t, agent.post("/reset-password", "token", token, "password", "bens passphrase", "confirm", "bens passphrase"), 200, "/login", "")
 	// The link works only once.
 	expect(t, agent.get(link), 410, "", "work any more")
 
-	expect(t, agent.login("ben@minochat.test", "bens passphrase"), 200, "/", "Hello, Ben")
+	expect(t, agent.login("ben@minochat.test", "bens passphrase"), 200, "/account/2fa/setup", "")
+	benSecret, _ := agent.setup2FA("")
+	expect(t, agent.get("/"), 200, "/", "Hello, Ben")
 
 	// Agents can't see admin pages, or links to them.
 	expect(t, agent.get("/users"), 403, "", "have access")
 	expect(t, agent.get("/audit"), 403, "", "")
-	if p := agent.get("/"); p.has(`href="/users"`) {
-		t.Error("agent sees a link to Users")
+	expect(t, agent.get("/settings"), 403, "", "")
+	if p := agent.get("/"); p.has(`href="/users"`) || p.has(`href="/settings"`) {
+		t.Error("agent sees links to admin pages")
 	}
 
-	// Find Ben's ID from the users page.
 	m := regexp.MustCompile(`/users/([0-9a-f-]{36})"[^>]*>Ben Tan`).FindStringSubmatch(admin.get("/users").body)
 	if m == nil {
 		t.Fatal("Ben not listed")
@@ -310,6 +429,7 @@ func TestInviteRolesAndDisable(t *testing.T) {
 
 	expect(t, admin.post(benURL, "name", "Ben Tan", "role", "supervisor"), 200, benURL, "Changes saved")
 	expect(t, agent.get("/users"), 200, "/users", "Ben Tan") // supervisors can view
+	expect(t, agent.get("/settings"), 403, "", "")           // but not change settings
 	expect(t, agent.post(benURL, "name", "Ben", "role", "admin"), 403, "", "")
 
 	// Disabling ends Ben's session at once.
@@ -318,12 +438,17 @@ func TestInviteRolesAndDisable(t *testing.T) {
 	expect(t, agent.login("ben@minochat.test", "bens passphrase"), 422, "", "")
 
 	expect(t, admin.post(benURL+"/enable"), 200, benURL, "can log in again")
-	expect(t, agent.login("ben@minochat.test", "bens passphrase"), 200, "/", "")
+	expect(t, agent.fullLogin("ben@minochat.test", "bens passphrase", benSecret), 200, "/", "")
+
+	// Resetting Ben's two-step login logs him out; he must set it up again.
+	expect(t, admin.post(benURL+"/reset-2fa"), 200, benURL, "Two-step login is off for Ben Tan")
+	expect(t, agent.get("/"), 200, "/login", "")
+	expect(t, agent.login("ben@minochat.test", "bens passphrase"), 200, "/account/2fa/setup", "")
 }
 
 func TestAdminGuards(t *testing.T) {
 	e := newEnv(t)
-	admin := e.newAdmin()
+	admin, _ := e.newAdmin()
 
 	var adminID string
 	if err := e.pool.QueryRow(context.Background(), "SELECT id::text FROM users WHERE email = $1", adminEmail).Scan(&adminID); err != nil {
@@ -332,7 +457,6 @@ func TestAdminGuards(t *testing.T) {
 	self := "/users/" + adminID
 
 	expect(t, admin.post(self+"/disable"), 200, self, "own account")
-	// The role field is ignored for yourself; the name still saves.
 	expect(t, admin.post(self, "name", "Amina R", "role", "agent"), 422, "", "can&#39;t change your own role")
 	expect(t, admin.get("/"), 200, "/", "Hello, Amina") // still an admin
 	expect(t, admin.get("/users/not-a-uuid"), 404, "", "User not found")
@@ -340,7 +464,7 @@ func TestAdminGuards(t *testing.T) {
 
 func TestPasswordReset(t *testing.T) {
 	e := newEnv(t)
-	other := e.newAdmin() // a session that should end when the password changes
+	other, secret := e.newAdmin() // a session that should end when the password changes
 	b := e.browser()
 
 	expect(t, b.post("/forgot-password", "email", "nobody@minochat.test"), 200, "", "If an account uses")
@@ -349,87 +473,77 @@ func TestPasswordReset(t *testing.T) {
 	}
 
 	expect(t, b.post("/forgot-password", "email", adminEmail), 200, "", "If an account uses")
-	link := e.outbox.linkFor(t, adminEmail)
-	expect(t, b.get(link), 200, "", "Choose a new password")
-	token, _ := url.QueryUnescape(strings.TrimPrefix(link, "/reset-password?token="))
+	token := e.outbox.token(t, adminEmail)
+	expect(t, b.get("/reset-password?token="+url.QueryEscape(token)), 200, "", "Choose a new password")
+	expect(t, b.post("/reset-password", "token", token, "password", breachedPassword, "confirm", breachedPassword), 422, "", "data breach")
 	expect(t, b.post("/reset-password", "token", token, "password", "a brand new passphrase", "confirm", "a brand new passphrase"), 200, "/login", "")
 
 	expect(t, other.get("/"), 200, "/login", "") // logged out elsewhere
 	expect(t, b.login(adminEmail, adminPassword), 422, "", "")
-	expect(t, b.login(adminEmail, "a brand new passphrase"), 200, "/", "Hello, Amina")
+	// Two-step login is still required after a password reset.
+	expect(t, b.fullLogin(adminEmail, "a brand new passphrase", secret), 200, "/", "Hello, Amina")
 	expect(t, b.get("/reset-password?token=made-up"), 410, "", "")
 }
 
 func TestChangePassword(t *testing.T) {
 	e := newEnv(t)
-	b := e.newAdmin()
+	b, secret := e.newAdmin()
 	other := e.browser()
-	expect(t, other.login(adminEmail, adminPassword), 200, "/", "")
+	expect(t, other.fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
 
 	expect(t, b.post("/account/password", "current_password", "wrong one", "new_password", "another long passphrase", "confirm", "another long passphrase"),
 		422, "", "isn&#39;t your current password")
+	expect(t, b.post("/account/password", "current_password", adminPassword, "new_password", breachedPassword, "confirm", breachedPassword),
+		422, "", "data breach")
 	expect(t, b.post("/account/password", "current_password", adminPassword, "new_password", "another long passphrase", "confirm", "another long passphrase"),
 		200, "/account", "Password changed")
 
 	expect(t, b.get("/"), 200, "/", "Hello")     // this session continues
 	expect(t, other.get("/"), 200, "/login", "") // the other one ended
-	expect(t, other.login(adminEmail, "another long passphrase"), 200, "/", "")
+	expect(t, other.fullLogin(adminEmail, "another long passphrase", secret), 200, "/", "")
 }
 
-var secretPattern = regexp.MustCompile(`select-all break-all font-mono text-body-sm">([A-Z2-7 ]+)<`)
-
-func TestTwoFactor(t *testing.T) {
+func TestTwoFactorCodes(t *testing.T) {
 	e := newEnv(t)
-	b := e.newAdmin()
+	b, secret := e.newAdmin()
 
-	setup := b.get("/account/2fa/setup")
-	expect(t, setup, 200, "", "Scan this code")
-	m := secretPattern.FindStringSubmatch(setup.body)
-	if m == nil {
-		t.Fatal("secret not shown")
-	}
-	secret := strings.ReplaceAll(m[1], " ", "")
-	code := func(at time.Time) string {
-		c, err := totp.GenerateCodeCustom(secret, at, totp.ValidateOpts{Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
-
-	expect(t, b.post("/account/2fa/setup", "code", "000000"), 422, "", "didn&#39;t work")
-	codes := b.post("/account/2fa/setup", "code", code(time.Now()))
-	expect(t, codes, 200, "/account/recovery-codes", "Save your recovery codes")
-	recovery := regexp.MustCompile(`<li class="select-all">([a-z0-9]{5}-[a-z0-9]{5})</li>`).FindAllStringSubmatch(codes.body, -1)
-	if len(recovery) != 10 {
-		t.Fatalf("got %d recovery codes, want 10", len(recovery))
-	}
-	// Shown only once.
-	expect(t, b.get("/account/recovery-codes"), 200, "/account", "unused recovery codes")
-
-	// Logging in now asks for a code.
 	c := e.browser()
 	expect(t, c.login(adminEmail, adminPassword), 200, "/login/2fa", "Enter your code")
-	expect(t, c.get("/"), 200, "/login", "") // not logged in yet
-	expect(t, c.login(adminEmail, adminPassword), 200, "/login/2fa", "")
 	expect(t, c.post("/login/2fa", "code", "123456"), 422, "", "didn&#39;t work")
-	// The code used during setup can't be used again; the next one can.
-	expect(t, c.post("/login/2fa", "code", code(time.Now().Add(30*time.Second))), 200, "/", "Hello, Amina")
+	code := e.clock.nextCode(t, secret)
+	expect(t, c.post("/login/2fa", "code", code), 200, "/", "Hello, Amina")
 
-	// A recovery code works once.
+	// The same code can't be used twice.
 	d := e.browser()
 	expect(t, d.login(adminEmail, adminPassword), 200, "/login/2fa", "")
-	expect(t, d.post("/login/2fa", "code", strings.ToUpper(recovery[0][1])), 200, "/", "Hello")
-	d2 := e.browser()
-	expect(t, d2.login(adminEmail, adminPassword), 200, "/login/2fa", "")
-	expect(t, d2.post("/login/2fa", "code", recovery[0][1]), 422, "", "")
+	expect(t, d.post("/login/2fa", "code", code), 422, "", "")
+
+	// New recovery codes; each works once.
+	codes := b.post("/account/recovery-codes")
+	expect(t, codes, 200, "/account/recovery-codes", "Save your recovery codes")
+	recovery := recoveryPattern.FindAllStringSubmatch(codes.body, -1)
+	expect(t, b.get("/account/recovery-codes"), 200, "/account", "") // shown only once
+	r1 := e.browser()
+	expect(t, r1.login(adminEmail, adminPassword), 200, "/login/2fa", "")
+	expect(t, r1.post("/login/2fa", "code", strings.ToUpper(recovery[0][1])), 200, "/", "Hello")
+	r2 := e.browser()
+	expect(t, r2.login(adminEmail, adminPassword), 200, "/login/2fa", "")
+	expect(t, r2.post("/login/2fa", "code", recovery[0][1]), 422, "", "")
 	expect(t, b.get("/account"), 200, "", ">9</span> unused recovery codes")
 
-	// Turning it off needs the password.
-	expect(t, b.post("/account/2fa/disable", "password", "wrong"), 422, "", "isn&#39;t your password")
-	expect(t, b.post("/account/2fa/disable", "password", adminPassword), 200, "/account", "Two-step login is off")
-	expect(t, c.get("/"), 200, "/login", "") // other sessions ended
-	expect(t, e.browser().login(adminEmail, adminPassword), 200, "/", "Hello")
+	// Moving to a new phone needs the password; afterwards only the new one works.
+	setup := b.get("/account/2fa/setup")
+	expect(t, setup, 200, "", "Move two-step login to a new phone")
+	m := secretPattern.FindStringSubmatch(setup.body)
+	newSecret := strings.ReplaceAll(m[1], " ", "")
+	expect(t, b.post("/account/2fa/setup", "code", e.clock.nextCode(t, newSecret), "password", "wrong"), 422, "", "isn&#39;t your password")
+	expect(t, b.post("/account/2fa/setup", "code", e.clock.nextCode(t, newSecret), "password", adminPassword), 200, "/account/recovery-codes", "")
+
+	old := e.browser()
+	expect(t, old.login(adminEmail, adminPassword), 200, "/login/2fa", "")
+	expect(t, old.post("/login/2fa", "code", e.clock.nextCode(t, secret)), 422, "", "")
+	expect(t, e.browser().fullLogin(adminEmail, adminPassword, newSecret), 200, "/", "")
+	expect(t, b.get("/audit"), 200, "", "Moved two-step login to a new app")
 }
 
 func TestSecondFactorExpires(t *testing.T) {
@@ -439,9 +553,82 @@ func TestSecondFactorExpires(t *testing.T) {
 	expect(t, b.post("/login/2fa", "code", "123456"), 200, "/login", "took too long")
 }
 
+func TestDevices(t *testing.T) {
+	e := newEnv(t)
+	a, secret := e.newAdmin()
+	b := e.browser()
+	c := e.browser()
+	expect(t, b.fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
+	expect(t, c.fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
+
+	acct := a.get("/account")
+	expect(t, acct, 200, "", "Where you")
+	if n := strings.Count(acct.body, `/revoke"`); n != 2 {
+		t.Fatalf("want 2 other devices with a Log out button, got %d", n)
+	}
+	if !acct.has("This device") {
+		t.Error("current device not marked")
+	}
+
+	// Log out one device.
+	ids := regexp.MustCompile(`/account/sessions/([0-9a-f-]{36})/revoke`).FindAllStringSubmatch(acct.body, -1)
+	expect(t, a.post("/account/sessions/"+ids[0][1]+"/revoke"), 200, "/account", "That device is logged out")
+	loggedOut := 0
+	for _, br := range []*browser{b, c} {
+		if br.get("/").path == "/login" {
+			loggedOut++
+		}
+	}
+	if loggedOut != 1 {
+		t.Fatalf("%d devices logged out, want 1", loggedOut)
+	}
+
+	// Log out every other device; this one stays.
+	expect(t, a.post("/account/sessions/revoke-others"), 200, "/account", "logged out of all other devices")
+	expect(t, b.get("/"), 200, "/login", "")
+	expect(t, c.get("/"), 200, "/login", "")
+	expect(t, a.get("/"), 200, "/", "Hello")
+
+	// Logging out removes the device from the list.
+	expect(t, b.fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
+	expect(t, b.post("/logout"), 200, "/login", "")
+	if n := strings.Count(a.get("/account").body, `/revoke"`); n != 0 {
+		t.Errorf("logged-out device still listed (%d)", n)
+	}
+	expect(t, a.get("/audit"), 200, "", "Logged out all other devices")
+}
+
+func TestSettings(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.newAdmin()
+
+	p := admin.get("/settings")
+	expect(t, p, 200, "/settings", "Company settings")
+	if !p.has(`value="Mino.AI"`) || !p.has(`value="10:00"`) || !p.has(`value="17:00"`) {
+		t.Fatal("defaults missing: Mino.AI, 10:00-17:00")
+	}
+
+	weekdays := []string{"days", "1", "days", "2", "days", "3", "days", "4", "days", "5"}
+	post := func(name, tz, open, close string, days ...string) page {
+		return admin.post("/settings", append([]string{"name", name, "timezone", tz, "open", open, "close", close}, days...)...)
+	}
+	expect(t, post("", "Asia/Kuala_Lumpur", "10:00", "17:00", weekdays...), 422, "", "Enter a company name")
+	expect(t, post("Mino.AI", "Mars/Olympus", "10:00", "17:00", weekdays...), 422, "", "Choose a time zone")
+	expect(t, post("Mino.AI", "Asia/Kuala_Lumpur", "17:00", "10:00", weekdays...), 422, "", "after opening time")
+	expect(t, post("Mino.AI", "Asia/Kuala_Lumpur", "10:00", "17:00"), 422, "", "at least one working day")
+
+	expect(t, post("Mino.AI Sdn Bhd", "Asia/Singapore", "09:00", "18:00", append(weekdays, "days", "6")...),
+		200, "/settings", "Settings saved")
+	p = admin.get("/settings")
+	if !p.has(`value="Mino.AI Sdn Bhd"`) || !p.has(`value="09:00"`) || !p.has(`<option value="Asia/Singapore" selected>`) {
+		t.Error("settings not saved")
+	}
+	expect(t, admin.get("/audit"), 200, "", "Hours: Mon–Fri, 10:00–17:00 → Mon–Sat, 09:00–18:00")
+}
+
 func TestAuditLogPaging(t *testing.T) {
 	e := newEnv(t)
-	admin := e.newAdmin()
+	admin, _ := e.newAdmin()
 	ctx := context.Background()
 	for i := range 60 {
 		if _, err := e.pool.Exec(ctx, `INSERT INTO audit_logs (organization_id, action, metadata)
@@ -465,5 +652,20 @@ func TestAuditLogPaging(t *testing.T) {
 	if !more.has("First admin created") {
 		t.Error("oldest entry missing from the last page")
 	}
-	_ = fmt.Sprint()
+}
+
+func TestTwoFactorRateLimit(t *testing.T) {
+	e := newEnv(t)
+	_, secret := e.newAdmin()
+	// Successful logins don't use up the limit...
+	for range 6 {
+		expect(t, e.browser().fullLogin(adminEmail, adminPassword, secret), 200, "/", "")
+	}
+	// ...but wrong codes do.
+	b := e.browser()
+	expect(t, b.login(adminEmail, adminPassword), 200, "/login/2fa", "")
+	for range 5 {
+		expect(t, b.post("/login/2fa", "code", "000000"), 422, "", "")
+	}
+	expect(t, b.post("/login/2fa", "code", e.clock.nextCode(t, secret)), 429, "", "Too many attempts")
 }

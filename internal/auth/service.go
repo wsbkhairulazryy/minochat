@@ -59,6 +59,7 @@ type Service struct {
 	box     *secretbox.Box
 	limiter ratelimit.Limiter
 	outbox  Outbox
+	breach  BreachChecker
 	baseURL string
 	log     *slog.Logger
 	now     func() time.Time
@@ -70,15 +71,23 @@ type Deps struct {
 	Box     *secretbox.Box
 	Limiter ratelimit.Limiter
 	Outbox  Outbox
+	// Breach checks new passwords against known breaches. Nil skips the check.
+	Breach  BreachChecker
 	BaseURL string
 	Log     *slog.Logger
+	// Now overrides the clock, for tests. Nil uses the real time.
+	Now func() time.Time
 }
 
 // NewService creates a Service.
 func NewService(d Deps) *Service {
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Service{
-		pool: d.Pool, box: d.Box, limiter: d.Limiter, outbox: d.Outbox,
-		baseURL: strings.TrimRight(d.BaseURL, "/"), log: d.Log, now: time.Now,
+		pool: d.Pool, box: d.Box, limiter: d.Limiter, outbox: d.Outbox, breach: d.Breach,
+		baseURL: strings.TrimRight(d.BaseURL, "/"), log: d.Log, now: now,
 	}
 }
 
@@ -180,7 +189,8 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (LoginR
 // VerifySecondFactor checks an authenticator code or a recovery code for a
 // user who has already given the right password.
 func (s *Service) VerifySecondFactor(ctx context.Context, userID uuid.UUID, code string) (store.User, error) {
-	if !s.allow(ctx, "2fa:"+userID.String(), 5, 15*time.Minute) {
+	limitKey := "2fa:" + userID.String()
+	if !s.allow(ctx, limitKey, 5, 15*time.Minute) {
 		return store.User{}, ErrRateLimited
 	}
 	u, err := s.q().GetUserByID(ctx, userID)
@@ -204,6 +214,7 @@ func (s *Service) VerifySecondFactor(ctx context.Context, userID uuid.UUID, code
 			s.recordFailure(ctx, u, "reused_2fa_code")
 			return store.User{}, ErrInvalidCode
 		}
+		_ = s.limiter.Reset(ctx, limitKey) // only failures count towards the limit
 		return u, s.finishLogin(ctx, u, "authenticator")
 	}
 
@@ -221,6 +232,7 @@ func (s *Service) VerifySecondFactor(ctx context.Context, userID uuid.UUID, code
 			return store.User{}, err
 		}
 		if used {
+			_ = s.limiter.Reset(ctx, limitKey)
 			return u, s.finishLogin(ctx, u, "recovery_code")
 		}
 	}
@@ -368,8 +380,8 @@ func (s *Service) SetPasswordFromLink(ctx context.Context, token, password strin
 	if err != nil {
 		return u, err
 	}
-	if msg := ValidatePassword(password, u.Email); msg != "" {
-		return u, &FieldError{Field: "password", Message: msg}
+	if err := s.checkNewPassword(ctx, "password", password, u.Email); err != nil {
+		return u, err
 	}
 	hash, err := HashPassword(password)
 	if err != nil {
@@ -398,6 +410,29 @@ func (s *Service) SetPasswordFromLink(ctx context.Context, token, password strin
 	return u, err
 }
 
+// checkNewPassword applies the length rules and, if configured, refuses
+// passwords seen in data breaches. If the breach service can't be reached,
+// the password is allowed: an outage shouldn't stop people logging in.
+func (s *Service) checkNewPassword(ctx context.Context, field, password, email string) error {
+	if msg := ValidatePassword(password, email); msg != "" {
+		return &FieldError{Field: field, Message: msg}
+	}
+	if s.breach == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	breached, err := s.breach.Breached(ctx, password)
+	if err != nil {
+		s.log.Warn("breached-password check unavailable; allowing password", "err", err)
+		return nil
+	}
+	if breached {
+		return &FieldError{Field: field, Message: "This password has appeared in a data breach, so attackers try it first. Choose a different one."}
+	}
+	return nil
+}
+
 // ---- account settings -------------------------------------------------------
 
 // ChangePassword replaces the password after checking the current one.
@@ -407,11 +442,11 @@ func (s *Service) ChangePassword(ctx context.Context, u store.User, current, nex
 	if !s.allow(ctx, "password-change:"+u.ID.String(), 10, 15*time.Minute) {
 		return u, ErrRateLimited
 	}
-	if err := s.checkCurrentPassword(u, current); err != nil {
+	if err := s.CheckCurrentPassword(u, current); err != nil {
 		return u, err
 	}
-	if msg := ValidatePassword(next, u.Email); msg != "" {
-		return u, &FieldError{Field: "new_password", Message: msg}
+	if err := s.checkNewPassword(ctx, "new_password", next, u.Email); err != nil {
+		return u, err
 	}
 	hash, err := HashPassword(next)
 	if err != nil {
@@ -429,7 +464,8 @@ func (s *Service) ChangePassword(ctx context.Context, u store.User, current, nex
 	return s.q().GetUserByID(ctx, u.ID)
 }
 
-func (s *Service) checkCurrentPassword(u store.User, password string) error {
+// CheckCurrentPassword confirms the user's password before a sensitive change.
+func (s *Service) CheckCurrentPassword(u store.User, password string) error {
 	if u.PasswordHash == nil {
 		return ErrWrongPassword
 	}
@@ -468,7 +504,7 @@ func (s *Service) openTOTPSecret(u store.User) (string, error) {
 }
 
 // EnableTOTP turns on two-step login once the user proves their app works,
-// and returns new recovery codes to show once.
+// or moves it to a new app, and returns new recovery codes to show once.
 func (s *Service) EnableTOTP(ctx context.Context, u store.User, secret, code string) ([]string, error) {
 	if !s.allow(ctx, "2fa-setup:"+u.ID.String(), 10, 15*time.Minute) {
 		return nil, ErrRateLimited
@@ -488,33 +524,13 @@ func (s *Service) EnableTOTP(ctx context.Context, u store.User, secret, code str
 		if codes, err = replaceRecoveryCodes(ctx, q, u.ID); err != nil {
 			return err
 		}
-		return audit.Record(ctx, q, audit.Entry{OrgID: u.OrganizationID, ActorID: &u.ID, Action: audit.TwoFactorEnabled})
+		action := audit.TwoFactorEnabled
+		if u.TotpEnabledAt != nil {
+			action = audit.TwoFactorChanged
+		}
+		return audit.Record(ctx, q, audit.Entry{OrgID: u.OrganizationID, ActorID: &u.ID, Action: action})
 	})
 	return codes, err
-}
-
-// DisableTOTP turns off two-step login after checking the password.
-// The user's other sessions end; refresh the current one with the result.
-func (s *Service) DisableTOTP(ctx context.Context, u store.User, password string) (store.User, error) {
-	if !s.allow(ctx, "password-change:"+u.ID.String(), 10, 15*time.Minute) {
-		return u, ErrRateLimited
-	}
-	if err := s.checkCurrentPassword(u, password); err != nil {
-		return u, err
-	}
-	err := s.inTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
-		if err := q.DisableUserTOTP(ctx, u.ID); err != nil {
-			return err
-		}
-		if err := q.DeleteRecoveryCodes(ctx, u.ID); err != nil {
-			return err
-		}
-		return audit.Record(ctx, q, audit.Entry{OrgID: u.OrganizationID, ActorID: &u.ID, Action: audit.TwoFactorDisabled})
-	})
-	if err != nil {
-		return u, err
-	}
-	return s.q().GetUserByID(ctx, u.ID)
 }
 
 // RenewRecoveryCodes replaces the user's recovery codes.

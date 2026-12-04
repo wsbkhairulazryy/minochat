@@ -19,7 +19,8 @@ const (
 	PasswordSet          = "password.set"
 	PasswordChanged      = "password.changed"
 	TwoFactorEnabled     = "2fa.enabled"
-	TwoFactorDisabled    = "2fa.disabled"
+	TwoFactorDisabled    = "2fa.disabled" // no longer possible; kept for old entries
+	TwoFactorChanged     = "2fa.changed"
 	RecoveryCodesRenewed = "2fa.recovery_codes_renewed"
 	RecoveryCodeUsed     = "2fa.recovery_code_used"
 	UserInvited          = "user.invited"
@@ -29,6 +30,9 @@ const (
 	UserEnabled          = "user.enabled"
 	UserTwoFactorReset   = "user.2fa_reset"
 	AdminBootstrapped    = "user.admin_created"
+	SessionRevoked       = "session.revoked"
+	SessionsRevoked      = "session.revoked_others"
+	SettingsUpdated      = "settings.updated"
 )
 
 // Labels are human-readable names for the actions.
@@ -41,6 +45,7 @@ var Labels = map[string]string{
 	PasswordChanged:      "Changed password",
 	TwoFactorEnabled:     "Turned on two-step login",
 	TwoFactorDisabled:    "Turned off two-step login",
+	TwoFactorChanged:     "Moved two-step login to a new app",
 	RecoveryCodesRenewed: "Created new recovery codes",
 	RecoveryCodeUsed:     "Logged in with a recovery code",
 	UserInvited:          "Invited a user",
@@ -50,6 +55,9 @@ var Labels = map[string]string{
 	UserEnabled:          "Re-enabled a user",
 	UserTwoFactorReset:   "Reset a user's two-step login",
 	AdminBootstrapped:    "First admin created",
+	SessionRevoked:       "Logged out a device",
+	SessionsRevoked:      "Logged out all other devices",
+	SettingsUpdated:      "Changed company settings",
 }
 
 // Entry is one audit record.

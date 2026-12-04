@@ -14,7 +14,7 @@ import (
 const createOrganization = `-- name: CreateOrganization :one
 INSERT INTO organizations (name, slug, timezone)
 VALUES ($1, $2, $3)
-RETURNING id, name, slug, timezone, created_at, updated_at
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute
 `
 
 type CreateOrganizationParams struct {
@@ -33,12 +33,15 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 		&i.Timezone,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BusinessDays,
+		&i.BusinessOpenMinute,
+		&i.BusinessCloseMinute,
 	)
 	return i, err
 }
 
 const getOrganization = `-- name: GetOrganization :one
-SELECT id, name, slug, timezone, created_at, updated_at FROM organizations
+SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute FROM organizations
 WHERE id = $1
 `
 
@@ -52,12 +55,15 @@ func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (Organizati
 		&i.Timezone,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BusinessDays,
+		&i.BusinessOpenMinute,
+		&i.BusinessCloseMinute,
 	)
 	return i, err
 }
 
 const getOrganizationBySlug = `-- name: GetOrganizationBySlug :one
-SELECT id, name, slug, timezone, created_at, updated_at FROM organizations
+SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute FROM organizations
 WHERE slug = $1
 `
 
@@ -71,6 +77,50 @@ func (q *Queries) GetOrganizationBySlug(ctx context.Context, slug string) (Organ
 		&i.Timezone,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BusinessDays,
+		&i.BusinessOpenMinute,
+		&i.BusinessCloseMinute,
+	)
+	return i, err
+}
+
+const updateOrganizationSettings = `-- name: UpdateOrganizationSettings :one
+UPDATE organizations
+SET name = $2, timezone = $3, business_days = $4,
+    business_open_minute = $5, business_close_minute = $6
+WHERE id = $1
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute
+`
+
+type UpdateOrganizationSettingsParams struct {
+	ID                  uuid.UUID `json:"id"`
+	Name                string    `json:"name"`
+	Timezone            string    `json:"timezone"`
+	BusinessDays        []int16   `json:"business_days"`
+	BusinessOpenMinute  int32     `json:"business_open_minute"`
+	BusinessCloseMinute int32     `json:"business_close_minute"`
+}
+
+func (q *Queries) UpdateOrganizationSettings(ctx context.Context, arg UpdateOrganizationSettingsParams) (Organization, error) {
+	row := q.db.QueryRow(ctx, updateOrganizationSettings,
+		arg.ID,
+		arg.Name,
+		arg.Timezone,
+		arg.BusinessDays,
+		arg.BusinessOpenMinute,
+		arg.BusinessCloseMinute,
+	)
+	var i Organization
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Timezone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.BusinessDays,
+		&i.BusinessOpenMinute,
+		&i.BusinessCloseMinute,
 	)
 	return i, err
 }

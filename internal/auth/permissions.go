@@ -7,14 +7,15 @@ type Permission string
 
 // Permissions used so far. Later phases add conversation and ticket ones.
 const (
-	PermUsersView   Permission = "users.view"
-	PermUsersManage Permission = "users.manage"
-	PermAuditView   Permission = "audit.view"
-	PermSystemView  Permission = "system.view"
+	PermUsersView      Permission = "users.view"
+	PermUsersManage    Permission = "users.manage"
+	PermAuditView      Permission = "audit.view"
+	PermSystemView     Permission = "system.view"
+	PermSettingsManage Permission = "settings.manage"
 )
 
 var rolePermissions = map[store.UserRole][]Permission{
-	store.UserRoleAdmin:      {PermUsersView, PermUsersManage, PermAuditView, PermSystemView},
+	store.UserRoleAdmin:      {PermUsersView, PermUsersManage, PermAuditView, PermSystemView, PermSettingsManage},
 	store.UserRoleSupervisor: {PermUsersView, PermAuditView},
 	store.UserRoleAgent:      {},
 }

@@ -21,26 +21,37 @@ type Querier interface {
 	CreatePasswordToken(ctx context.Context, arg CreatePasswordTokenParams) (PasswordToken, error)
 	CreateRecoveryCode(ctx context.Context, arg CreateRecoveryCodeParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error)
+	// Keeps 30 days of history for the record, then removes rows.
+	DeleteOldUserSessions(ctx context.Context) (int64, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DisableUserTOTP(ctx context.Context, id uuid.UUID) error
 	EnableUserTOTP(ctx context.Context, arg EnableUserTOTPParams) error
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
+	// The user behind a live session, with their organization's settings.
+	GetSessionUser(ctx context.Context, id uuid.UUID) (GetSessionUserRow, error)
 	GetUsablePasswordToken(ctx context.Context, tokenHash []byte) (PasswordToken, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserInOrganization(ctx context.Context, arg GetUserInOrganizationParams) (User, error)
 	// Newest first. Pass before_id = 0 for the first page.
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
+	ListLiveUserSessions(ctx context.Context, userID uuid.UUID) ([]UserSession, error)
 	ListUsersByOrganization(ctx context.Context, organizationID uuid.UUID) ([]User, error)
 	// Same password, stronger hash settings: sessions stay valid.
 	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) error
+	RevokeOtherUserSessions(ctx context.Context, arg RevokeOtherUserSessionsParams) (int64, error)
 	// Invalidates every unused link for a user.
 	RevokePasswordTokens(ctx context.Context, userID uuid.UUID) error
+	RevokeUserSession(ctx context.Context, arg RevokeUserSessionParams) (int64, error)
 	// Also ends every existing session for the user.
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	SetUserStatus(ctx context.Context, arg SetUserStatusParams) error
 	TouchUserLogin(ctx context.Context, id uuid.UUID) error
+	// Updates "last active" at most every 5 minutes, to keep writes low.
+	TouchUserSession(ctx context.Context, arg TouchUserSessionParams) error
+	UpdateOrganizationSettings(ctx context.Context, arg UpdateOrganizationSettingsParams) (Organization, error)
 	UpdateUserName(ctx context.Context, arg UpdateUserNameParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	UsePasswordToken(ctx context.Context, id uuid.UUID) (int64, error)

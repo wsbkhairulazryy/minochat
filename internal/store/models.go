@@ -153,12 +153,15 @@ type AuditLog struct {
 }
 
 type Organization struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	Slug      string    `json:"slug"`
-	Timezone  string    `json:"timezone"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID                  uuid.UUID `json:"id"`
+	Name                string    `json:"name"`
+	Slug                string    `json:"slug"`
+	Timezone            string    `json:"timezone"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
+	BusinessDays        []int16   `json:"business_days"`
+	BusinessOpenMinute  int32     `json:"business_open_minute"`
+	BusinessCloseMinute int32     `json:"business_close_minute"`
 }
 
 type PasswordToken struct {
@@ -199,4 +202,16 @@ type User struct {
 	TotpSecretEnc  []byte     `json:"totp_secret_enc"`
 	TotpEnabledAt  *time.Time `json:"totp_enabled_at"`
 	TotpLastStep   int64      `json:"totp_last_step"`
+}
+
+type UserSession struct {
+	ID          uuid.UUID  `json:"id"`
+	UserID      uuid.UUID  `json:"user_id"`
+	AuthVersion int32      `json:"auth_version"`
+	Ip          string     `json:"ip"`
+	UserAgent   string     `json:"user_agent"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastSeenAt  time.Time  `json:"last_seen_at"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	RevokedAt   *time.Time `json:"revoked_at"`
 }

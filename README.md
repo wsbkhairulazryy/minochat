@@ -7,7 +7,8 @@ tracks follow-ups as tickets.
 Built as one Go binary with server-rendered HTML (templ + HTMX), PostgreSQL
 (with pgvector), Redis and a PostgreSQL-backed job queue (River).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the phase plan, and
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the phase plan,
+[docs/DECISIONS.md](docs/DECISIONS.md) for confirmed product decisions, and
 [docs/DESIGN.md](docs/DESIGN.md) for the UI design system (preview it at /styleguide).
 
 ## Requirements
@@ -22,13 +23,16 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the phase pl
 make tools      # install templ, sqlc and the Tailwind CLI
 make up         # start PostgreSQL, Redis, S3 storage, Mailpit (creates .env)
 make migrate    # create the database tables
-make admin org="Your Company" name="Your Name" email=you@company.com
+make admin org="Mino.AI" name="Your Name" email=you@company.com
 make dev        # run the web server with live reload
 ```
 
 `make admin` prints a link. Open it to set your password, then log in at
-http://localhost:8080. From there you can invite your team under **Users**;
-their invitation emails land in Mailpit at http://localhost:8025.
+http://localhost:8080. Everyone must set up two-step login on first login, so
+have an authenticator app ready (Google Authenticator, Microsoft Authenticator,
+1Password...). Then invite your team under **Users**; in development their
+invitation emails land in Mailpit at http://localhost:8025. Company name, time
+zone and business hours are under **Settings**.
 
 In development, background jobs (such as sending email) run inside the web
 server (`EMBEDDED_WORKER=true`). In production, run `app worker` as a separate
@@ -64,6 +68,7 @@ internal/
   platform/         config, logging, database, redis
   auth/             passwords, two-step login, roles and permissions
   user/             inviting and managing users
+  org/              company settings: name, time zone, business hours
   audit/            the audit log
   server/           router, sessions, middleware, HTTP handlers
   jobs/             background job workers
@@ -95,6 +100,7 @@ docs/               architecture and decisions
 - A new `APP_SECRET_KEY` from `openssl rand -base64 32`. Keep it safe and never
   change it: it encrypts two-step login secrets.
 - `BASE_URL` set to the public https address, so emailed links work.
-- Real SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`).
+- Real SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`); Mailgun values are in `.env.example`.
+- Outbound HTTPS to `api.pwnedpasswords.com` for the breached-password check (or `BREACHED_PASSWORD_CHECK=false`).
 - `TRUST_PROXY_HEADERS=true` only behind your own reverse proxy or load balancer.
 - `EMBEDDED_WORKER=false`, with `app worker` running separately.

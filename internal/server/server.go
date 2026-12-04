@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 	"github.com/wsbkhairulazryy/minochat/web"
@@ -46,6 +47,7 @@ type Deps struct {
 	Queries  store.Querier
 	Auth     *auth.Service
 	Users    *user.Service
+	Org      *org.Service
 }
 
 // Server serves the web app.
@@ -118,7 +120,8 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/account/password", s.handleAccountPassword)
 			r.Get("/account/2fa/setup", s.handleTwoFactorSetupForm)
 			r.Post("/account/2fa/setup", s.handleTwoFactorSetup)
-			r.Post("/account/2fa/disable", s.handleTwoFactorDisable)
+			r.Post("/account/sessions/revoke-others", s.handleRevokeOtherSessions)
+			r.Post("/account/sessions/{id}/revoke", s.handleRevokeSession)
 			r.Get("/account/recovery-codes", s.handleRecoveryCodes)
 			r.Post("/account/recovery-codes", s.handleRenewRecoveryCodes)
 
@@ -130,6 +133,9 @@ func (s *Server) Routes() http.Handler {
 			r.With(s.require(auth.PermUsersManage)).Post("/users/{id}/{action}", s.handleUserAction)
 
 			r.With(s.require(auth.PermAuditView)).Get("/audit", s.handleAudit)
+
+			r.With(s.require(auth.PermSettingsManage)).Get("/settings", s.handleSettingsForm)
+			r.With(s.require(auth.PermSettingsManage)).Post("/settings", s.handleSettings)
 
 			r.With(s.require(auth.PermSystemView)).Get("/status", s.handleStatusPage)
 			r.With(s.require(auth.PermSystemView)).Get("/partials/status", s.handleStatus)

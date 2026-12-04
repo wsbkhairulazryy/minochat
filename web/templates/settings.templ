@@ -1,0 +1,73 @@
+package templates
+
+// SettingsView is the company settings form.
+type SettingsView struct {
+	Form      Form
+	Days      map[int]bool // ISO weekday -> works
+	Weekdays  []string
+	TimeZones []string
+}
+
+templ SettingsPage(v SettingsView) {
+	@AppLayout("Settings", NavSettings) {
+		@PageHeader("Company settings", "These apply to everyone at your company.")
+		<form method="post" action="/settings" class="grid max-w-3xl gap-6" novalidate>
+			@FormError(v.Form)
+			<section class="card space-y-5 p-6" aria-labelledby="company-heading">
+				<h2 id="company-heading" class="text-label font-emphasis">Company</h2>
+				@Field(v.Form, FieldOpts{Name: "name", Label: "Company name", Required: true, MaxLength: 100, Hint: "Shown in invitation emails."})
+				<div>
+					<label class="label" for="timezone">Time zone</label>
+					<select id="timezone" name="timezone" class="input" aria-describedby="timezone-hint">
+						for _, tz := range v.TimeZones {
+							<option value={ tz } selected?={ v.Form.Value("timezone") == tz }>{ tz }</option>
+						}
+					</select>
+					if v.Form.Err("timezone") != "" {
+						<p class="error">{ v.Form.Err("timezone") }</p>
+					} else {
+						<p class="hint" id="timezone-hint">Used for dates and times on screen, and for business hours.</p>
+					}
+				</div>
+			</section>
+			<section class="card space-y-5 p-6" aria-labelledby="hours-heading">
+				<div>
+					<h2 id="hours-heading" class="text-label font-emphasis">Business hours</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">
+						When agents are available. From Phase 2, customers who write outside these hours get an automatic reply and a ticket.
+					</p>
+				</div>
+				<fieldset>
+					<legend class="label">Working days</legend>
+					<div class="flex flex-wrap gap-2">
+						for i, day := range v.Weekdays {
+							<label class="flex cursor-pointer items-center gap-2 rounded-lg border border-soft-mist bg-paper-white px-3 py-2 text-body-sm has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40">
+								<input type="checkbox" name="days" value={ itoa(i + 1) } class="accent-midnight-wine" checked?={ v.Days[i+1] }/>
+								{ day[:3] }
+							</label>
+						}
+					</div>
+					if v.Form.Err("days") != "" {
+						<p class="error">{ v.Form.Err("days") }</p>
+					}
+				</fieldset>
+				<div class="flex flex-wrap items-end gap-4">
+					<div>
+						<label class="label" for="open">Opens</label>
+						<input class="input w-36" type="time" id="open" name="open" value={ v.Form.Value("open") } required/>
+					</div>
+					<div>
+						<label class="label" for="close">Closes</label>
+						<input class="input w-36" type="time" id="close" name="close" value={ v.Form.Value("close") } required/>
+					</div>
+				</div>
+				if v.Form.Err("hours") != "" {
+					<p class="error">{ v.Form.Err("hours") }</p>
+				}
+			</section>
+			<div>
+				<button type="submit" class="btn btn-primary">Save settings</button>
+			</div>
+		</form>
+	}
+}

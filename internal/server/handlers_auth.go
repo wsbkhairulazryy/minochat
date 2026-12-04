@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/web/templates"
 )
 
@@ -71,7 +72,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.redirect(w, r, "/login/2fa")
 		return
 	}
-	if err := s.startSession(ctx, res.User); err != nil {
+	if err := s.startSession(ctx, r, res.User); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -123,7 +124,7 @@ func (s *Server) handleTwoFactor(w http.ResponseWriter, r *http.Request) {
 	}
 
 	next := safeNext(s.Sessions.PopString(ctx, keyNext))
-	if err := s.startSession(ctx, u); err != nil {
+	if err := s.startSession(ctx, r, u); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -133,6 +134,11 @@ func (s *Server) handleTwoFactor(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if hasUser(ctx) {
+		us := currentSession(ctx)
+		if _, err := s.Queries.RevokeUserSession(ctx, store.RevokeUserSessionParams{ID: us.ID, UserID: us.UserID}); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
 		s.Auth.RecordLogout(ctx, currentUser(ctx))
 	}
 	if err := s.Sessions.Destroy(ctx); err != nil {

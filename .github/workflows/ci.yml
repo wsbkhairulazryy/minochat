@@ -26,9 +26,9 @@ jobs:
       # Throwaway key for CI only.
       APP_SECRET_KEY: Y2ktb25seS1rZXktbm90LWZvci1wcm9kdWN0aW9uISE=
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -49,8 +49,7 @@ jobs:
       - name: Migrations apply and roll back
         run: |
           go run ./cmd/app migrate up
-          go run ./cmd/app migrate down
-          go run ./cmd/app migrate down
+          for i in 1 2 3; do go run ./cmd/app migrate down; done
           go run ./cmd/app migrate up
 
       - name: Build

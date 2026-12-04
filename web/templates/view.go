@@ -9,12 +9,16 @@ import (
 
 // Viewer is the logged-in person, as the templates need them.
 type Viewer struct {
-	Name      string
-	Email     string
-	RoleLabel string
-	CanUsers  bool
-	CanAudit  bool
-	CanSystem bool
+	Name        string
+	Email       string
+	RoleLabel   string
+	CanUsers    bool
+	CanAudit    bool
+	CanSystem   bool
+	CanSettings bool
+	// Must2FA is set until the person sets up two-step login; the
+	// navigation is hidden because nothing else is open to them yet.
+	Must2FA bool
 }
 
 type viewerKey struct{}
@@ -45,11 +49,12 @@ type Nav string
 
 // Sections of the app.
 const (
-	NavHome    Nav = "home"
-	NavUsers   Nav = "users"
-	NavAudit   Nav = "audit"
-	NavStatus  Nav = "status"
-	NavAccount Nav = "account"
+	NavHome     Nav = "home"
+	NavUsers    Nav = "users"
+	NavAudit    Nav = "audit"
+	NavStatus   Nav = "status"
+	NavAccount  Nav = "account"
+	NavSettings Nav = "settings"
 )
 
 // Form holds submitted values and their errors for re-displaying a form.

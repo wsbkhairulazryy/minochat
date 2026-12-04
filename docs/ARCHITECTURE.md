@@ -59,22 +59,25 @@ later `internal/conversation`, `internal/ticket`...). HTTP handlers for all
 areas live in `internal/server`, which turns requests into service calls and
 results into templ pages. Services never import `server` or `templates`.
 
+Product decisions are recorded in [DECISIONS.md](DECISIONS.md).
+
 ## Security (Phase 1)
 
 | Concern | How it's handled |
 |---|---|
-| Passwords | argon2id (19 MiB, 2 passes), at least 12 characters, upgraded on login if settings change |
-| Sessions | Stored in PostgreSQL; HttpOnly, SameSite=Lax, Secure in production; end after 12 h, 4 h idle, or when the browser closes; new token on login |
+| Passwords | argon2id (19 MiB, 2 passes), at least 12 characters, refused if found in data breaches (Have I Been Pwned; only 5 characters of the SHA-1 hash leave the server; allowed if the service is down), upgraded on login if settings change |
+| Sessions | Stored in PostgreSQL; HttpOnly, SameSite=Lax, Secure in production; each login lasts 12 hours; new token on login |
+| Devices | Each login is a row in `user_sessions`, listed on the account page; people can log out one device or all others |
 | Ending sessions | Each user has an `auth_version`; changing the password, disabling the account or resetting 2FA bumps it, which ends every other session at once |
-| Two-step login | TOTP (authenticator apps), secrets encrypted with AES-256-GCM using `APP_SECRET_KEY`; each code works once; 10 single-use recovery codes, stored hashed |
+| Two-step login | **Required for everyone**: until it's set up, every page leads to the setup page. TOTP (authenticator apps), secrets encrypted with AES-256-GCM using `APP_SECRET_KEY`; each code works once; 10 single-use recovery codes, stored hashed; moving to a new phone needs the password |
 | Emailed links | 256-bit random tokens, stored as SHA-256 hashes; reset links last 1 hour, invitations 3 days; single use; a new link cancels older ones |
-| Guessing | Rate limits in Redis: 5 attempts per email and IP and 30 per IP per 15 minutes for login; 5 per 15 minutes for 2FA codes; 3 reset emails per address per hour |
+| Guessing | Rate limits in Redis: 5 failed attempts per email and IP and 30 per IP per 15 minutes for login; 5 failed codes per 15 minutes for 2FA; 3 reset emails per address per hour |
 | Account discovery | Login and password reset give the same answer whether or not the email exists, and take the same time |
 | CSRF | Go's `http.CrossOriginProtection` rejects form posts from other sites |
 | Page security | Content Security Policy blocks inline scripts and styles; no framing; same-origin referrers |
 | Open redirects | The `next` parameter after login only accepts paths on this site |
 | Lock-out | Admins can't change their own role or disable themselves; the last active admin can't be demoted or disabled |
-| Audit | Logins (including failures), logouts, password and 2FA changes, and every user-management action are recorded with who, when, and IP address |
+| Audit | Logins (including failures), logouts, devices logged out, password and 2FA changes, settings changes and every user-management action are recorded with who, when, and IP address |
 
 ### Health endpoints
 

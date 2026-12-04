@@ -23,8 +23,7 @@ import (
 
 // Session keys.
 const (
-	keyUserID        = "user_id"
-	keyAuthVersion   = "auth_version"
+	keySessionID     = "user_session_id"
 	keyPendingUser   = "pending_2fa_user_id"
 	keyPendingAt     = "pending_2fa_at"
 	keyNext          = "login_next"
@@ -36,22 +35,26 @@ const (
 // pendingTTL is how long someone has to enter their 2FA code.
 const pendingTTL = 5 * time.Minute
 
-// NewSessionManager stores sessions in PostgreSQL. Sessions end after 12
-// hours, or after 4 hours without activity, and when the browser closes.
+// sessionLifetime is how long a login lasts, whatever the activity.
+const sessionLifetime = 12 * time.Hour
+
+// NewSessionManager stores cookie sessions in PostgreSQL. A login lasts 12
+// hours, including across browser restarts.
 func NewSessionManager(pool *pgxpool.Pool, secureCookie bool) *scs.SessionManager {
 	sm := scs.New()
 	sm.Store = pgxstore.NewWithCleanupInterval(pool, 10*time.Minute)
-	sm.Lifetime = 12 * time.Hour
-	sm.IdleTimeout = 4 * time.Hour
+	sm.Lifetime = sessionLifetime
 	sm.Cookie.Name = "minochat_session"
 	sm.Cookie.HttpOnly = true
 	sm.Cookie.SameSite = http.SameSiteLaxMode
 	sm.Cookie.Secure = secureCookie
-	sm.Cookie.Persist = false
+	sm.Cookie.Persist = true
 	return sm
 }
 
 type userKey struct{}
+type orgKey struct{}
+type sessionKey struct{}
 
 // currentUser returns the logged-in user. Only call it behind requireUser.
 func currentUser(ctx context.Context) store.User {
@@ -59,27 +62,44 @@ func currentUser(ctx context.Context) store.User {
 	return u
 }
 
+// currentOrg returns the logged-in user's organization.
+func currentOrg(ctx context.Context) store.Organization {
+	o, _ := ctx.Value(orgKey{}).(store.Organization)
+	return o
+}
+
+// currentSession returns the logged-in browser's session record.
+func currentSession(ctx context.Context) store.UserSession {
+	us, _ := ctx.Value(sessionKey{}).(store.UserSession)
+	return us
+}
+
 func hasUser(ctx context.Context) bool {
 	_, ok := ctx.Value(userKey{}).(store.User)
 	return ok
 }
 
-// loadUser finds the logged-in user, if any. A session stops counting if the
-// account was disabled or its password or 2FA changed since it started.
+// loadUser finds the logged-in user, if any. A session stops counting once
+// it expires or is logged out from another device, or when the account is
+// disabled or its password or 2FA is reset.
 func (s *Server) loadUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := audit.WithRequest(r.Context(), clientIP(r), r.UserAgent())
 
-		if idStr := s.Sessions.GetString(ctx, keyUserID); idStr != "" {
+		if idStr := s.Sessions.GetString(ctx, keySessionID); idStr != "" {
 			id, _ := uuid.Parse(idStr)
-			u, err := s.Queries.GetUserByID(ctx, id)
+			row, err := s.Queries.GetSessionUser(ctx, id)
 			switch {
-			case err == nil && u.Status == store.UserStatusActive && int(u.AuthVersion) == s.Sessions.GetInt(ctx, keyAuthVersion):
-				ctx = context.WithValue(ctx, userKey{}, u)
-				ctx = templates.WithViewer(ctx, viewerFor(u))
-			case err == nil || errors.Is(err, pgx.ErrNoRows):
-				s.Sessions.Remove(ctx, keyUserID)
-				s.Sessions.Remove(ctx, keyAuthVersion)
+			case err == nil:
+				ctx = context.WithValue(ctx, userKey{}, row.User)
+				ctx = context.WithValue(ctx, orgKey{}, row.Organization)
+				ctx = context.WithValue(ctx, sessionKey{}, row.UserSession)
+				ctx = templates.WithViewer(ctx, viewerFor(row.User))
+				if err := s.Queries.TouchUserSession(ctx, store.TouchUserSessionParams{ID: id, Ip: clientIP(r)}); err != nil {
+					s.Log.Warn("session touch failed", "err", err)
+				}
+			case errors.Is(err, pgx.ErrNoRows):
+				s.Sessions.Remove(ctx, keySessionID)
 			default:
 				s.serverError(w, r, err)
 				return
@@ -94,19 +114,34 @@ func (s *Server) loadUser(next http.Handler) http.Handler {
 
 func viewerFor(u store.User) *templates.Viewer {
 	return &templates.Viewer{
-		Name:      u.Name,
-		Email:     u.Email,
-		RoleLabel: auth.RoleLabel(u.Role),
-		CanUsers:  auth.Can(u.Role, auth.PermUsersView),
-		CanAudit:  auth.Can(u.Role, auth.PermAuditView),
-		CanSystem: auth.Can(u.Role, auth.PermSystemView),
+		Name:        u.Name,
+		Email:       u.Email,
+		RoleLabel:   auth.RoleLabel(u.Role),
+		CanUsers:    auth.Can(u.Role, auth.PermUsersView),
+		CanAudit:    auth.Can(u.Role, auth.PermAuditView),
+		CanSystem:   auth.Can(u.Role, auth.PermSystemView),
+		CanSettings: auth.Can(u.Role, auth.PermSettingsManage),
+		Must2FA:     u.TotpEnabledAt == nil,
 	}
 }
 
-// requireUser sends logged-out visitors to the login page and back afterwards.
+// twoFactorSetupPaths are the only pages someone without two-step login can
+// open; everything else sends them to set it up first.
+var twoFactorSetupPaths = map[string]bool{
+	"/account/2fa/setup":      true,
+	"/account/recovery-codes": true,
+}
+
+// requireUser sends logged-out visitors to the login page and back
+// afterwards. Two-step login is required for everyone, so people who haven't
+// set it up are sent to do that first.
 func (s *Server) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hasUser(r.Context()) {
+			if currentUser(r.Context()).TotpEnabledAt == nil && !twoFactorSetupPaths[r.URL.Path] {
+				s.redirect(w, r, "/account/2fa/setup")
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -132,16 +167,32 @@ func (s *Server) require(p auth.Permission) func(http.Handler) http.Handler {
 	}
 }
 
-// startSession logs the user in on this browser. A new session token is
-// issued so a token planted before login is useless afterwards.
-func (s *Server) startSession(ctx context.Context, u store.User) error {
+// startSession logs the user in on this browser and records the device.
+// A new cookie token is issued so a token planted before login is useless
+// afterwards. Call it again after the user's auth_version changes (password
+// or 2FA change) to keep this browser logged in.
+func (s *Server) startSession(ctx context.Context, r *http.Request, u store.User) error {
 	if err := s.Sessions.RenewToken(ctx); err != nil {
 		return err
 	}
+	ua := r.UserAgent()
+	if len(ua) > 255 {
+		ua = ua[:255]
+	}
+	row, err := s.Queries.CreateUserSession(ctx, store.CreateUserSessionParams{
+		UserID: u.ID, AuthVersion: u.AuthVersion, Ip: clientIP(r), UserAgent: ua,
+		ExpiresAt: time.Now().Add(sessionLifetime),
+	})
+	if err != nil {
+		return err
+	}
+	// The record of the previous login on this browser, if any, is replaced.
+	if old := currentSession(ctx); old.ID != uuid.Nil {
+		_, _ = s.Queries.RevokeUserSession(ctx, store.RevokeUserSessionParams{ID: old.ID, UserID: old.UserID})
+	}
 	s.Sessions.Remove(ctx, keyPendingUser)
 	s.Sessions.Remove(ctx, keyPendingAt)
-	s.Sessions.Put(ctx, keyUserID, u.ID.String())
-	s.Sessions.Put(ctx, keyAuthVersion, int(u.AuthVersion))
+	s.Sessions.Put(ctx, keySessionID, row.ID.String())
 	return nil
 }
 

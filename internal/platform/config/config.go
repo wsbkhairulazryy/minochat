@@ -33,6 +33,10 @@ type Config struct {
 	// needs one process. Production runs `worker` separately.
 	EmbeddedWorker bool
 
+	// BreachedPasswordCheck refuses new passwords found in data breaches
+	// (Have I Been Pwned). Needs outbound access to api.pwnedpasswords.com.
+	BreachedPasswordCheck bool
+
 	SMTPHost     string
 	SMTPPort     string
 	SMTPUsername string
@@ -80,6 +84,10 @@ func Load() (Config, error) {
 		errs = append(errs, err)
 	}
 	if cfg.EmbeddedWorker, err = getBool("EMBEDDED_WORKER", false); err != nil {
+		errs = append(errs, err)
+	}
+
+	if cfg.BreachedPasswordCheck, err = getBool("BREACHED_PASSWORD_CHECK", true); err != nil {
 		errs = append(errs, err)
 	}
 

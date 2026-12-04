@@ -36,6 +36,11 @@ func (s *Server) accountView(r *http.Request, set func(*templates.AccountView)) 
 		}
 		v.CodesLeft = n
 	}
+	rows, err := s.sessionRows(r)
+	if err != nil {
+		return v, err
+	}
+	v.Sessions = rows
 	if set != nil {
 		set(&v)
 	}
@@ -108,7 +113,7 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Other sessions ended with the password change; keep this one.
-	if err := s.startSession(ctx, u); err != nil {
+	if err := s.startSession(ctx, r, u); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -119,22 +124,22 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTwoFactorSetupForm(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	u := currentUser(ctx)
-	if u.TotpEnabledAt != nil {
-		s.redirect(w, r, "/account")
-		return
-	}
 	enr, err := auth.NewTOTPEnrollment(u.Email)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	s.Sessions.Put(ctx, keyTOTPSetup, s.Auth.SealSecret(enr.Secret))
-	s.render(w, r, http.StatusOK, templates.TwoFactorSetupPage(templates.Form{}, enr.QRDataURI, enr.Secret))
+	s.render(w, r, http.StatusOK, templates.TwoFactorSetupPage(templates.Form{}, enr.QRDataURI, enr.Secret, u.TotpEnabledAt != nil))
 }
 
+// handleTwoFactorSetup turns on two-step login, or moves it to a new app.
+// Moving it needs the password, so someone at an unlocked computer can't
+// quietly take over the account.
 func (s *Server) handleTwoFactorSetup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	u := currentUser(ctx)
+	replacing := u.TotpEnabledAt != nil
 	sealed := s.Sessions.GetString(ctx, keyTOTPSetup)
 	secret, err := s.Auth.OpenSecret(sealed)
 	if sealed == "" || err != nil {
@@ -142,57 +147,48 @@ func (s *Server) handleTwoFactorSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	codes, err := s.Auth.EnableTOTP(ctx, u, secret, r.PostFormValue("code"))
-	if errors.Is(err, auth.ErrInvalidCode) || errors.Is(err, auth.ErrRateLimited) {
-		f := templates.Form{}
-		if errors.Is(err, auth.ErrRateLimited) {
-			f.Error = msgRateLimited
-		} else {
-			f.SetError("code", "That code didn't work. Enter the newest code from your app.")
-		}
+	f := templates.Form{}
+	retry := func(status int) {
 		// Show the same QR code again so the user doesn't have to re-scan.
-		enr, qerr := qrFor(u.Email, secret)
+		qr, qerr := auth.TOTPQRCode(u.Email, secret)
 		if qerr != nil {
 			s.serverError(w, r, qerr)
 			return
 		}
-		s.render(w, r, http.StatusUnprocessableEntity, templates.TwoFactorSetupPage(f, enr, secret))
-		return
+		s.render(w, r, status, templates.TwoFactorSetupPage(f, qr, secret, replacing))
 	}
-	if err != nil {
+
+	if replacing {
+		if err := s.Auth.CheckCurrentPassword(u, r.PostFormValue("password")); err != nil {
+			f.SetError("password", "That isn't your password.")
+			retry(http.StatusUnprocessableEntity)
+			return
+		}
+	}
+
+	codes, err := s.Auth.EnableTOTP(ctx, u, secret, r.PostFormValue("code"))
+	switch {
+	case errors.Is(err, auth.ErrRateLimited):
+		f.Error = msgRateLimited
+		retry(http.StatusTooManyRequests)
+		return
+	case errors.Is(err, auth.ErrInvalidCode):
+		f.SetError("code", "That code didn't work. Enter the newest code from your app.")
+		retry(http.StatusUnprocessableEntity)
+		return
+	case err != nil:
 		s.serverError(w, r, err)
 		return
 	}
 
 	s.Sessions.Remove(ctx, keyTOTPSetup)
 	s.Sessions.Put(ctx, keyRecoveryCodes, strings.Join(codes, "\n"))
-	s.flash(ctx, "Two-step login is on.")
+	if replacing {
+		s.flash(ctx, "Two-step login now uses your new app. The old one no longer works.")
+	} else {
+		s.flash(ctx, "Two-step login is on.")
+	}
 	s.redirect(w, r, "/account/recovery-codes")
-}
-
-func (s *Server) handleTwoFactorDisable(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	u, err := s.Auth.DisableTOTP(ctx, currentUser(ctx), r.PostFormValue("password"))
-	f := templates.Form{}
-	switch {
-	case errors.Is(err, auth.ErrWrongPassword):
-		f.SetError("password", "That isn't your password.")
-		s.renderAccount(w, r, http.StatusUnprocessableEntity, func(v *templates.AccountView) { v.TwoFactorForm = f })
-		return
-	case errors.Is(err, auth.ErrRateLimited):
-		f.Error = msgRateLimited
-		s.renderAccount(w, r, http.StatusTooManyRequests, func(v *templates.AccountView) { v.TwoFactorForm = f })
-		return
-	case err != nil:
-		s.serverError(w, r, err)
-		return
-	}
-	if err := s.startSession(ctx, u); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	s.flash(ctx, "Two-step login is off.")
-	s.redirect(w, r, "/account")
 }
 
 // handleRecoveryCodes shows newly created codes once.
@@ -215,9 +211,4 @@ func (s *Server) handleRenewRecoveryCodes(w http.ResponseWriter, r *http.Request
 	}
 	s.Sessions.Put(ctx, keyRecoveryCodes, strings.Join(codes, "\n"))
 	s.redirect(w, r, "/account/recovery-codes")
-}
-
-// qrFor rebuilds the QR code image for an existing secret.
-func qrFor(email, secret string) (string, error) {
-	return auth.TOTPQRCode(email, secret)
 }

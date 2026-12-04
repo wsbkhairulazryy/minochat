@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
+	"github.com/wsbkhairulazryy/minochat/internal/store"
 )
 
 // Client is the River client type used across the app.
@@ -22,8 +23,9 @@ type Client = river.Client[pgx.Tx]
 
 // Deps are what the workers need.
 type Deps struct {
-	Log    *slog.Logger
-	Mailer mail.Sender
+	Log     *slog.Logger
+	Mailer  mail.Sender
+	Queries store.Querier
 }
 
 // NewClient builds a River client. With work set it also processes jobs;
@@ -32,6 +34,7 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &HeartbeatWorker{Log: deps.Log})
 	river.AddWorker(workers, &SendEmailWorker{Mailer: deps.Mailer, Log: deps.Log})
+	river.AddWorker(workers, &CleanupSessionsWorker{Queries: deps.Queries, Log: deps.Log})
 
 	cfg := &river.Config{Logger: deps.Log, Workers: workers}
 	if work {
@@ -42,6 +45,11 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 			river.NewPeriodicJob(
 				river.PeriodicInterval(5*time.Minute),
 				func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(24*time.Hour),
+				func() (river.JobArgs, *river.InsertOpts) { return CleanupSessionsArgs{}, nil },
 				&river.PeriodicJobOpts{RunOnStart: true},
 			),
 		}
@@ -109,4 +117,29 @@ func (o Outbox) Enqueue(ctx context.Context, tx pgx.Tx, m mail.Message) error {
 	}
 	_, err := o.Client.InsertTx(ctx, tx, SendEmailArgs{Message: m}, nil)
 	return err
+}
+
+// CleanupSessionsArgs removes login records more than 30 days past expiry.
+type CleanupSessionsArgs struct{}
+
+// Kind names the job in the queue.
+func (CleanupSessionsArgs) Kind() string { return "cleanup_sessions" }
+
+// CleanupSessionsWorker runs the cleanup.
+type CleanupSessionsWorker struct {
+	river.WorkerDefaults[CleanupSessionsArgs]
+	Queries store.Querier
+	Log     *slog.Logger
+}
+
+// Work deletes the old rows.
+func (w *CleanupSessionsWorker) Work(ctx context.Context, _ *river.Job[CleanupSessionsArgs]) error {
+	n, err := w.Queries.DeleteOldUserSessions(ctx)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		w.Log.Info("old login records removed", "count", n)
+	}
+	return nil
 }

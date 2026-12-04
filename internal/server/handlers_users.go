@@ -20,27 +20,14 @@ import (
 	"github.com/wsbkhairulazryy/minochat/web/templates"
 )
 
-// displayTime formats a time in the organization's time zone.
-// Phase 1 has one zone; it becomes a per-organization setting later.
-var displayZone = func() *time.Location {
-	if loc, err := time.LoadLocation("Asia/Kuala_Lumpur"); err == nil {
-		return loc
-	}
-	return time.FixedZone("MYT", 8*60*60)
-}()
-
-func displayTime(t time.Time) string {
-	return t.In(displayZone).Format("2 Jan 2006, 15:04")
-}
-
-func userRow(u store.User, self store.User) templates.UserRow {
+func userRow(r *http.Request, u store.User, self store.User) templates.UserRow {
 	state := string(u.Status)
 	if u.Status == store.UserStatusActive && u.PasswordHash == nil {
 		state = "invited"
 	}
 	last := "Never"
 	if u.LastLoginAt != nil {
-		last = displayTime(*u.LastLoginAt)
+		last = displayTime(r, *u.LastLoginAt)
 	}
 	return templates.UserRow{
 		ID: u.ID.String(), Name: u.Name, Email: u.Email, RoleLabel: auth.RoleLabel(u.Role),
@@ -65,7 +52,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := make([]templates.UserRow, len(users))
 	for i, u := range users {
-		rows[i] = userRow(u, me)
+		rows[i] = userRow(r, u, me)
 	}
 	s.render(w, r, http.StatusOK, templates.UsersPage(rows, auth.Can(me.Role, auth.PermUsersManage)))
 }
@@ -123,7 +110,7 @@ func (s *Server) handleUserEditForm(w http.ResponseWriter, r *http.Request) {
 	f := templates.Form{Values: map[string]string{"name": u.Name, "role": string(u.Role)}}
 	s.render(w, r, http.StatusOK, templates.UserFormPage(templates.UserFormView{
 		Editing: true, CanManage: auth.Can(me.Role, auth.PermUsersManage),
-		Row: userRow(u, me), Form: f, Roles: roleOptions(),
+		Row: userRow(r, u, me), Form: f, Roles: roleOptions(),
 	}))
 }
 
@@ -154,7 +141,7 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusUnprocessableEntity, templates.UserFormPage(templates.UserFormView{
-		Editing: true, CanManage: true, Row: userRow(target, me), Form: f, Roles: roleOptions(),
+		Editing: true, CanManage: true, Row: userRow(r, target, me), Form: f, Roles: roleOptions(),
 	}))
 }
 
@@ -215,7 +202,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 
 	rows := make([]templates.AuditRow, len(entries))
 	for i, e := range entries {
-		rows[i] = auditRow(e)
+		rows[i] = auditRow(r, e)
 	}
 	var next int64
 	if len(entries) == auditPageSize {
@@ -229,7 +216,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, templates.AuditPage(rows, next))
 }
 
-func auditRow(e store.ListAuditLogsRow) templates.AuditRow {
+func auditRow(r *http.Request, e store.ListAuditLogsRow) templates.AuditRow {
 	label := audit.Labels[e.Action]
 	if label == "" {
 		label = e.Action
@@ -243,7 +230,7 @@ func auditRow(e store.ListAuditLogsRow) templates.AuditRow {
 		target = e.TargetUserName
 	}
 	return templates.AuditRow{
-		When: displayTime(e.CreatedAt), ISO: e.CreatedAt.UTC().Format(time.RFC3339),
+		When: displayTime(r, e.CreatedAt), ISO: e.CreatedAt.UTC().Format(time.RFC3339),
 		Actor: actor, Action: label, Target: target, Details: auditDetails(e.Metadata),
 		IP: e.Ip, Failed: e.Action == audit.LoginFailed,
 	}
@@ -276,14 +263,18 @@ func auditDetails(raw []byte) string {
 	if v, ok := meta["role"].(string); ok {
 		parts = append(parts, "Role: "+auth.RoleLabel(store.UserRole(v)))
 	}
-	for _, field := range []string{"name", "role"} {
+	if v, ok := meta["count"].(float64); ok {
+		parts = append(parts, fmt.Sprintf("%d devices", int(v)))
+	}
+	for _, field := range []string{"name", "role", "timezone", "hours"} {
 		if ch, ok := meta[field].(map[string]any); ok {
 			from, _ := ch["from"].(string)
 			to, _ := ch["to"].(string)
 			if field == "role" {
 				from, to = auth.RoleLabel(store.UserRole(from)), auth.RoleLabel(store.UserRole(to))
 			}
-			parts = append(parts, fmt.Sprintf("%s: %s → %s", strings.ToUpper(field[:1])+field[1:], from, to))
+			label := map[string]string{"name": "Name", "role": "Role", "timezone": "Time zone", "hours": "Hours"}[field]
+			parts = append(parts, fmt.Sprintf("%s: %s → %s", label, from, to))
 		}
 	}
 	sort.Strings(parts)

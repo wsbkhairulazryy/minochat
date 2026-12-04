@@ -7,9 +7,19 @@ type AccountView struct {
 	RoleLabel     string
 	TwoFactorOn   bool
 	CodesLeft     int64
-	ProfileForm   Form
-	PasswordForm  Form
-	TwoFactorForm Form
+	ProfileForm  Form
+	PasswordForm Form
+	Sessions     []SessionRow
+}
+
+// SessionRow is one browser where the person is logged in.
+type SessionRow struct {
+	ID         string
+	Device     string // "Chrome on Windows"
+	IP         string
+	LastActive string
+	Started    string
+	Current    bool
 }
 
 templ AccountPage(a AccountView) {
@@ -46,43 +56,31 @@ templ AccountPage(a AccountView) {
 			<section class="card p-6" aria-labelledby="twofactor-heading" id="two-step">
 				<div class="flex flex-wrap items-center gap-3">
 					<h2 id="twofactor-heading" class="text-label font-emphasis">Two-step login</h2>
-					if a.TwoFactorOn {
-						<span class="status status-ok">On</span>
-					} else {
-						<span class="badge">Off</span>
-					}
+					<span class="status status-ok">On</span>
 				</div>
-				if a.TwoFactorOn {
-					<p class="mt-1 text-body-sm text-stone-gray">
-						After your password, you enter a code from your authenticator app.
-						You have <span class="font-emphasis tabular-nums">{ itoa(int(a.CodesLeft)) }</span> unused recovery codes.
-					</p>
-					<div class="mt-6 flex flex-wrap items-start gap-8">
-						<form method="post" action="/account/recovery-codes" hx-confirm="Your current recovery codes will stop working. Continue?">
-							<button type="submit" class="btn btn-secondary">Get new recovery codes</button>
-						</form>
-						<form method="post" action="/account/2fa/disable" class="flex max-w-md flex-1 items-end gap-3" novalidate>
-							<div class="flex-1">
-								@FormError(a.TwoFactorForm)
-								@Field(a.TwoFactorForm, FieldOpts{Name: "password", Label: "Password to turn it off", Type: "password", Autocomplete: "current-password", Required: true})
-							</div>
-							<button type="submit" class="btn btn-ghost border border-soft-mist">Turn off</button>
-						</form>
-					</div>
-				} else {
-					<p class="mt-1 max-w-xl text-body-sm text-stone-gray">
-						Protects your account even if someone learns your password. You'll need an authenticator app such as Google Authenticator, Microsoft Authenticator or 1Password.
-					</p>
-					<a href="/account/2fa/setup" class="btn btn-primary mt-6">Turn on two-step login</a>
-				}
+				<p class="mt-1 max-w-xl text-body-sm text-stone-gray">
+					Required for everyone at your company. After your password, you enter a code from your authenticator app.
+					You have <span class="font-emphasis tabular-nums">{ itoa(int(a.CodesLeft)) }</span> unused recovery codes.
+				</p>
+				<div class="mt-6 flex flex-wrap gap-3">
+					<a href="/account/2fa/setup" class="btn btn-secondary">Move to a new phone</a>
+					<form method="post" action="/account/recovery-codes" hx-confirm="Your current recovery codes will stop working. Continue?">
+						<button type="submit" class="btn btn-ghost border border-soft-mist">Get new recovery codes</button>
+					</form>
+				</div>
 			</section>
+			@sessionsSection(a.Sessions)
 		</div>
 	}
 }
 
-templ TwoFactorSetupPage(f Form, qrDataURI, secret string) {
-	@AppLayout("Turn on two-step login", NavAccount) {
-		@PageHeader("Turn on two-step login", "")
+templ TwoFactorSetupPage(f Form, qrDataURI, secret string, replacing bool) {
+	@AppLayout(twoFactorSetupTitle(replacing), NavAccount) {
+		if replacing {
+			@PageHeader("Move two-step login to a new phone", "Scan the code with your new phone. Your old phone stops working once you finish.")
+		} else {
+			@PageHeader("Set up two-step login", "Your company requires it for everyone. It takes about a minute: you'll need your phone and an authenticator app such as Google Authenticator, Microsoft Authenticator or 1Password.")
+		}
 		<div class="card max-w-3xl p-6">
 			<ol class="grid gap-8 md:grid-cols-[auto_1fr]">
 				<li class="md:row-span-2">
@@ -96,9 +94,20 @@ templ TwoFactorSetupPage(f Form, qrDataURI, secret string) {
 					<form method="post" action="/account/2fa/setup" class="mt-4 max-w-xs space-y-5" novalidate>
 						@FormError(f)
 						@Field(f, FieldOpts{Name: "code", Label: "Code", Autocomplete: "one-time-code", Inputmode: "numeric", Required: true, Autofocus: true, MaxLength: 7})
+						if replacing {
+							@Field(f, FieldOpts{Name: "password", Label: "Your password", Type: "password", Autocomplete: "current-password", Required: true})
+						}
 						<div class="flex gap-3">
-							<button type="submit" class="btn btn-primary">Turn on</button>
-							<a href="/account" class="btn btn-ghost">Cancel</a>
+							<button type="submit" class="btn btn-primary">
+								if replacing {
+									Switch to this phone
+								} else {
+									Turn on
+								}
+							</button>
+							if replacing {
+								<a href="/account" class="btn btn-ghost">Cancel</a>
+							}
 						</div>
 					</form>
 				</li>
@@ -134,4 +143,49 @@ func groupSecret(s string) string {
 		out = append(out, s[i])
 	}
 	return string(out)
+}
+
+func twoFactorSetupTitle(replacing bool) string {
+	if replacing {
+		return "Move two-step login"
+	}
+	return "Set up two-step login"
+}
+
+templ sessionsSection(rows []SessionRow) {
+	<section class="card p-6" aria-labelledby="sessions-heading">
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<div>
+				<h2 id="sessions-heading" class="text-label font-emphasis">Where you're logged in</h2>
+				<p class="mt-1 text-body-sm text-stone-gray">Each login lasts 12 hours. Log out anything you don't recognise, then change your password.</p>
+			</div>
+			if len(rows) > 1 {
+				<form method="post" action="/account/sessions/revoke-others" hx-confirm="Log out of every other device?">
+					<button type="submit" class="btn btn-secondary">Log out of all other devices</button>
+				</form>
+			}
+		</div>
+		<ul class="mt-4 divide-y divide-soft-mist">
+			for _, row := range rows {
+				<li class="flex flex-wrap items-center justify-between gap-3 py-3">
+					<div>
+						<p class="font-emphasis">
+							{ row.Device }
+							if row.Current {
+								<span class="badge ml-2">This device</span>
+							}
+						</p>
+						<p class="text-body-sm tabular-nums text-stone-gray">
+							{ row.IP } · Last active { row.LastActive } · Logged in { row.Started }
+						</p>
+					</div>
+					if !row.Current {
+						<form method="post" action={ templ.SafeURL("/account/sessions/" + row.ID + "/revoke") }>
+							<button type="submit" class="btn btn-ghost border border-soft-mist">Log out</button>
+						</form>
+					}
+				</li>
+			}
+		</ul>
+	</section>
 }

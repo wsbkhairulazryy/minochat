@@ -18,12 +18,14 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // time zones work even where the OS has none (distroless)
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
+	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/cache"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/config"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/database"
@@ -104,6 +106,7 @@ type app struct {
 	jobs  *jobs.Client
 	auth  *auth.Service
 	users *user.Service
+	org   *org.Service
 }
 
 func (a *app) close() {
@@ -136,15 +139,20 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 		Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
 		From: cfg.MailFrom, FromName: cfg.MailFromName,
 	}
-	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer}, work); err != nil {
+	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer, Queries: store.New(pool)}, work); err != nil {
 		a.close()
 		return nil, fmt.Errorf("job client: %w", err)
 	}
+	var breach auth.BreachChecker
+	if cfg.BreachedPasswordCheck {
+		breach = auth.PwnedPasswords{}
+	}
 	a.auth = auth.NewService(auth.Deps{
 		Pool: pool, Box: box, Limiter: ratelimit.NewRedis(a.rdb),
-		Outbox: jobs.Outbox{Client: a.jobs}, BaseURL: cfg.BaseURL, Log: log,
+		Outbox: jobs.Outbox{Client: a.jobs}, Breach: breach, BaseURL: cfg.BaseURL, Log: log,
 	})
 	a.users = user.NewService(pool, a.auth)
+	a.org = org.NewService(pool)
 	return a, nil
 }
 
@@ -179,6 +187,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Queries:  store.New(a.pool),
 		Auth:     a.auth,
 		Users:    a.users,
+		Org:      a.org,
 	})
 
 	httpSrv := &http.Server{
