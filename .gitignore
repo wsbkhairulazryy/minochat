@@ -7,3 +7,4 @@
 .vscode/
 coverage.out
 /deploy/production/backups/
+serve.log
