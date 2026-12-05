@@ -49,7 +49,8 @@ SELECT count(*) FILTER (WHERE assignee_id = $1::uuid AND status IN ('open', 'pen
        count(*) FILTER (WHERE assignee_id IS NULL AND status IN ('open', 'pending'))                AS unassigned,
        count(*) FILTER (WHERE status IN ('open', 'pending'))                                       AS open,
        count(*) FILTER (WHERE status IN ('open', 'pending')
-                        AND (first_response_breached_at IS NOT NULL OR resolution_breached_at IS NOT NULL)) AS breached
+                        AND (first_response_breached_at IS NOT NULL OR resolution_breached_at IS NOT NULL)) AS breached,
+       count(*) FILTER (WHERE approval = 'pending' AND status IN ('open', 'pending'))              AS approvals
 FROM tickets
 WHERE organization_id = $2
 `
@@ -64,6 +65,7 @@ type CountTicketsRow struct {
 	Unassigned int64 `json:"unassigned"`
 	Open       int64 `json:"open"`
 	Breached   int64 `json:"breached"`
+	Approvals  int64 `json:"approvals"`
 }
 
 func (q *Queries) CountTickets(ctx context.Context, arg CountTicketsParams) (CountTicketsRow, error) {
@@ -74,6 +76,7 @@ func (q *Queries) CountTickets(ctx context.Context, arg CountTicketsParams) (Cou
 		&i.Unassigned,
 		&i.Open,
 		&i.Breached,
+		&i.Approvals,
 	)
 	return i, err
 }
@@ -119,7 +122,7 @@ INSERT INTO tickets (organization_id, number, subject, description, priority, ca
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
         $9, $10, $11,
         $12, $13)
-RETURNING id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at
+RETURNING id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at, process, stage, stage_started_at, stage_due_at, stage_warned_at, checklist_done, approval, approval_by, approval_at
 `
 
 type CreateTicketParams struct {
@@ -180,6 +183,15 @@ func (q *Queries) CreateTicket(ctx context.Context, arg CreateTicketParams) (Tic
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Process,
+		&i.Stage,
+		&i.StageStartedAt,
+		&i.StageDueAt,
+		&i.StageWarnedAt,
+		&i.ChecklistDone,
+		&i.Approval,
+		&i.ApprovalBy,
+		&i.ApprovalAt,
 	)
 	return i, err
 }
@@ -252,7 +264,7 @@ func (q *Queries) DeleteTicketCategory(ctx context.Context, arg DeleteTicketCate
 }
 
 const findContactTicket = `-- name: FindContactTicket :one
-SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at FROM tickets
+SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at, process, stage, stage_started_at, stage_due_at, stage_warned_at, checklist_done, approval, approval_by, approval_at FROM tickets
 WHERE organization_id = $1 AND number = $2 AND contact_id = $3
 `
 
@@ -291,12 +303,21 @@ func (q *Queries) FindContactTicket(ctx context.Context, arg FindContactTicketPa
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Process,
+		&i.Stage,
+		&i.StageStartedAt,
+		&i.StageDueAt,
+		&i.StageWarnedAt,
+		&i.ChecklistDone,
+		&i.Approval,
+		&i.ApprovalBy,
+		&i.ApprovalAt,
 	)
 	return i, err
 }
 
 const getTicket = `-- name: GetTicket :one
-SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at FROM tickets WHERE id = $1
+SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at, process, stage, stage_started_at, stage_due_at, stage_warned_at, checklist_done, approval, approval_by, approval_at FROM tickets WHERE id = $1
 `
 
 func (q *Queries) GetTicket(ctx context.Context, id uuid.UUID) (Ticket, error) {
@@ -327,12 +348,21 @@ func (q *Queries) GetTicket(ctx context.Context, id uuid.UUID) (Ticket, error) {
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Process,
+		&i.Stage,
+		&i.StageStartedAt,
+		&i.StageDueAt,
+		&i.StageWarnedAt,
+		&i.ChecklistDone,
+		&i.Approval,
+		&i.ApprovalBy,
+		&i.ApprovalAt,
 	)
 	return i, err
 }
 
 const getTicketByNumber = `-- name: GetTicketByNumber :one
-SELECT t.id, t.organization_id, t.number, t.subject, t.description, t.status, t.priority, t.category_id, t.team_id, t.assignee_id, t.contact_id, t.conversation_id, t.created_by, t.first_response_due_at, t.resolution_due_at, t.first_responded_at, t.sla_warned_at, t.first_response_breached_at, t.resolution_breached_at, t.pending_since, t.resolved_at, t.closed_at, t.created_at, t.updated_at,
+SELECT t.id, t.organization_id, t.number, t.subject, t.description, t.status, t.priority, t.category_id, t.team_id, t.assignee_id, t.contact_id, t.conversation_id, t.created_by, t.first_response_due_at, t.resolution_due_at, t.first_responded_at, t.sla_warned_at, t.first_response_breached_at, t.resolution_breached_at, t.pending_since, t.resolved_at, t.closed_at, t.created_at, t.updated_at, t.process, t.stage, t.stage_started_at, t.stage_due_at, t.stage_warned_at, t.checklist_done, t.approval, t.approval_by, t.approval_at,
        coalesce(c.name, '')::text  AS category_name,
        coalesce(tm.name, '')::text AS team_name,
        coalesce(u.name, '')::text  AS assignee_name,
@@ -377,6 +407,15 @@ type GetTicketByNumberRow struct {
 	ClosedAt                *time.Time     `json:"closed_at"`
 	CreatedAt               time.Time      `json:"created_at"`
 	UpdatedAt               time.Time      `json:"updated_at"`
+	Process                 []byte         `json:"process"`
+	Stage                   int32          `json:"stage"`
+	StageStartedAt          *time.Time     `json:"stage_started_at"`
+	StageDueAt              *time.Time     `json:"stage_due_at"`
+	StageWarnedAt           *time.Time     `json:"stage_warned_at"`
+	ChecklistDone           []string       `json:"checklist_done"`
+	Approval                string         `json:"approval"`
+	ApprovalBy              *uuid.UUID     `json:"approval_by"`
+	ApprovalAt              *time.Time     `json:"approval_at"`
 	CategoryName            string         `json:"category_name"`
 	TeamName                string         `json:"team_name"`
 	AssigneeName            string         `json:"assignee_name"`
@@ -412,11 +451,41 @@ func (q *Queries) GetTicketByNumber(ctx context.Context, arg GetTicketByNumberPa
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Process,
+		&i.Stage,
+		&i.StageStartedAt,
+		&i.StageDueAt,
+		&i.StageWarnedAt,
+		&i.ChecklistDone,
+		&i.Approval,
+		&i.ApprovalBy,
+		&i.ApprovalAt,
 		&i.CategoryName,
 		&i.TeamName,
 		&i.AssigneeName,
 		&i.ContactName,
 		&i.CreatedByName,
+	)
+	return i, err
+}
+
+const getTicketCategory = `-- name: GetTicketCategory :one
+SELECT id, organization_id, name, created_at FROM ticket_categories WHERE id = $1 AND organization_id = $2
+`
+
+type GetTicketCategoryParams struct {
+	ID             uuid.UUID `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+}
+
+func (q *Queries) GetTicketCategory(ctx context.Context, arg GetTicketCategoryParams) (TicketCategory, error) {
+	row := q.db.QueryRow(ctx, getTicketCategory, arg.ID, arg.OrganizationID)
+	var i TicketCategory
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -457,7 +526,7 @@ func (q *Queries) ListNotifications(ctx context.Context, userID uuid.UUID) ([]No
 }
 
 const listSLADue = `-- name: ListSLADue :many
-SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at FROM tickets
+SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at, process, stage, stage_started_at, stage_due_at, stage_warned_at, checklist_done, approval, approval_by, approval_at FROM tickets
 WHERE status IN ('open', 'pending')
   AND (
     (first_responded_at IS NULL AND first_response_breached_at IS NULL AND first_response_due_at <= $1)
@@ -503,6 +572,15 @@ func (q *Queries) ListSLADue(ctx context.Context, until *time.Time) ([]Ticket, e
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Process,
+			&i.Stage,
+			&i.StageStartedAt,
+			&i.StageDueAt,
+			&i.StageWarnedAt,
+			&i.ChecklistDone,
+			&i.Approval,
+			&i.ApprovalBy,
+			&i.ApprovalAt,
 		); err != nil {
 			return nil, err
 		}
@@ -713,7 +791,7 @@ func (q *Queries) ListTicketEvents(ctx context.Context, ticketID uuid.UUID) ([]L
 }
 
 const listTickets = `-- name: ListTickets :many
-SELECT t.id, t.organization_id, t.number, t.subject, t.description, t.status, t.priority, t.category_id, t.team_id, t.assignee_id, t.contact_id, t.conversation_id, t.created_by, t.first_response_due_at, t.resolution_due_at, t.first_responded_at, t.sla_warned_at, t.first_response_breached_at, t.resolution_breached_at, t.pending_since, t.resolved_at, t.closed_at, t.created_at, t.updated_at,
+SELECT t.id, t.organization_id, t.number, t.subject, t.description, t.status, t.priority, t.category_id, t.team_id, t.assignee_id, t.contact_id, t.conversation_id, t.created_by, t.first_response_due_at, t.resolution_due_at, t.first_responded_at, t.sla_warned_at, t.first_response_breached_at, t.resolution_breached_at, t.pending_since, t.resolved_at, t.closed_at, t.created_at, t.updated_at, t.process, t.stage, t.stage_started_at, t.stage_due_at, t.stage_warned_at, t.checklist_done, t.approval, t.approval_by, t.approval_at,
        coalesce(c.name, '')::text  AS category_name,
        coalesce(u.name, '')::text  AS assignee_name,
        coalesce(ct.name, '')::text AS contact_name
@@ -728,6 +806,7 @@ WHERE t.organization_id = $1
         WHEN 'breached' THEN t.status IN ('open', 'pending')
              AND (t.first_response_breached_at IS NOT NULL OR t.resolution_breached_at IS NOT NULL)
         WHEN 'done' THEN t.status IN ('resolved', 'closed')
+        WHEN 'approvals' THEN t.approval = 'pending' AND t.status IN ('open', 'pending')
         ELSE t.status IN ('open', 'pending')
       END
   AND ($4::text = ''
@@ -770,6 +849,15 @@ type ListTicketsRow struct {
 	ClosedAt                *time.Time     `json:"closed_at"`
 	CreatedAt               time.Time      `json:"created_at"`
 	UpdatedAt               time.Time      `json:"updated_at"`
+	Process                 []byte         `json:"process"`
+	Stage                   int32          `json:"stage"`
+	StageStartedAt          *time.Time     `json:"stage_started_at"`
+	StageDueAt              *time.Time     `json:"stage_due_at"`
+	StageWarnedAt           *time.Time     `json:"stage_warned_at"`
+	ChecklistDone           []string       `json:"checklist_done"`
+	Approval                string         `json:"approval"`
+	ApprovalBy              *uuid.UUID     `json:"approval_by"`
+	ApprovalAt              *time.Time     `json:"approval_at"`
 	CategoryName            string         `json:"category_name"`
 	AssigneeName            string         `json:"assignee_name"`
 	ContactName             string         `json:"contact_name"`
@@ -816,6 +904,15 @@ func (q *Queries) ListTickets(ctx context.Context, arg ListTicketsParams) ([]Lis
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Process,
+			&i.Stage,
+			&i.StageStartedAt,
+			&i.StageDueAt,
+			&i.StageWarnedAt,
+			&i.ChecklistDone,
+			&i.Approval,
+			&i.ApprovalBy,
+			&i.ApprovalAt,
 			&i.CategoryName,
 			&i.AssigneeName,
 			&i.ContactName,
@@ -831,7 +928,7 @@ func (q *Queries) ListTickets(ctx context.Context, arg ListTicketsParams) ([]Lis
 }
 
 const listTicketsForContact = `-- name: ListTicketsForContact :many
-SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at FROM tickets
+SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at, process, stage, stage_started_at, stage_due_at, stage_warned_at, checklist_done, approval, approval_by, approval_at FROM tickets
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT 20
@@ -871,6 +968,15 @@ func (q *Queries) ListTicketsForContact(ctx context.Context, contactID *uuid.UUI
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Process,
+			&i.Stage,
+			&i.StageStartedAt,
+			&i.StageDueAt,
+			&i.StageWarnedAt,
+			&i.ChecklistDone,
+			&i.Approval,
+			&i.ApprovalBy,
+			&i.ApprovalAt,
 		); err != nil {
 			return nil, err
 		}
@@ -883,7 +989,7 @@ func (q *Queries) ListTicketsForContact(ctx context.Context, contactID *uuid.UUI
 }
 
 const listTicketsForConversation = `-- name: ListTicketsForConversation :many
-SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at FROM tickets
+SELECT id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at, process, stage, stage_started_at, stage_due_at, stage_warned_at, checklist_done, approval, approval_by, approval_at FROM tickets
 WHERE conversation_id = $1
 ORDER BY created_at DESC
 `
@@ -922,6 +1028,15 @@ func (q *Queries) ListTicketsForConversation(ctx context.Context, conversationID
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Process,
+			&i.Stage,
+			&i.StageStartedAt,
+			&i.StageDueAt,
+			&i.StageWarnedAt,
+			&i.ChecklistDone,
+			&i.Approval,
+			&i.ApprovalBy,
+			&i.ApprovalAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1045,7 +1160,7 @@ UPDATE tickets
 SET status = $2, pending_since = $3, resolved_at = $4,
     closed_at = $5, resolution_due_at = $6
 WHERE id = $1
-RETURNING id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at
+RETURNING id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at, process, stage, stage_started_at, stage_due_at, stage_warned_at, checklist_done, approval, approval_by, approval_at
 `
 
 type SetTicketStatusParams struct {
@@ -1092,6 +1207,15 @@ func (q *Queries) SetTicketStatus(ctx context.Context, arg SetTicketStatusParams
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Process,
+		&i.Stage,
+		&i.StageStartedAt,
+		&i.StageDueAt,
+		&i.StageWarnedAt,
+		&i.ChecklistDone,
+		&i.Approval,
+		&i.ApprovalBy,
+		&i.ApprovalAt,
 	)
 	return i, err
 }
@@ -1101,7 +1225,7 @@ UPDATE tickets
 SET subject = $2, priority = $3, category_id = $4, team_id = $5,
     assignee_id = $6
 WHERE id = $1
-RETURNING id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at
+RETURNING id, organization_id, number, subject, description, status, priority, category_id, team_id, assignee_id, contact_id, conversation_id, created_by, first_response_due_at, resolution_due_at, first_responded_at, sla_warned_at, first_response_breached_at, resolution_breached_at, pending_since, resolved_at, closed_at, created_at, updated_at, process, stage, stage_started_at, stage_due_at, stage_warned_at, checklist_done, approval, approval_by, approval_at
 `
 
 type UpdateTicketFieldsParams struct {
@@ -1148,6 +1272,15 @@ func (q *Queries) UpdateTicketFields(ctx context.Context, arg UpdateTicketFields
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Process,
+		&i.Stage,
+		&i.StageStartedAt,
+		&i.StageDueAt,
+		&i.StageWarnedAt,
+		&i.ChecklistDone,
+		&i.Approval,
+		&i.ApprovalBy,
+		&i.ApprovalAt,
 	)
 	return i, err
 }

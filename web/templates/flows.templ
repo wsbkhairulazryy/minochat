@@ -1,0 +1,430 @@
+package templates
+
+// FlowSummary is one chat menu in the list.
+type FlowSummary struct {
+	ID         string
+	Name       string
+	Enabled    bool
+	Summary    string
+	Started    int64
+	Finished   int64
+	HandedOver int64
+}
+
+// FlowsView is Settings → Chat menus.
+type FlowsView struct {
+	Flows   []FlowSummary
+	AtLimit bool
+}
+
+templ FlowsPage(v FlowsView) {
+	@AppLayout("Chat menus", NavSettings) {
+		@PageHeader("Settings", "These apply to everyone at your company.")
+		@SettingsTabs("flows")
+		<div class="grid max-w-3xl grid-cols-1 gap-6">
+			<section class="card space-y-4 p-6" aria-labelledby="flows-heading">
+				<div class="flex flex-wrap items-start justify-between gap-4">
+					<div class="max-w-xl">
+						<h2 id="flows-heading" class="text-label font-emphasis">Chat menus</h2>
+						<p class="mt-1 text-body-sm text-stone-gray">
+							Guide customers with choices and questions before the AI assistant or your team answers: “1. Check my order 2. Warranty 3. Talk to a person”.
+							Choices show as buttons on the website chat and on WhatsApp.
+						</p>
+					</div>
+					if !v.AtLimit {
+						<a href="/settings/flows/new" class="btn btn-primary">New chat menu</a>
+					}
+				</div>
+				if len(v.Flows) == 0 {
+					<div class="rounded-lg border border-dashed border-soft-mist px-4 py-6 text-center text-body-sm text-stone-gray">
+						<p>No chat menus yet.</p>
+						<p class="mt-2"><a href="/settings/flows/new?template=main" class="link">Start from a ready-made main menu</a></p>
+					</div>
+				} else {
+					<ul class="divide-y divide-soft-mist border-t border-soft-mist" role="list">
+						for _, f := range v.Flows {
+							<li class="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between">
+								<div class="min-w-0 space-y-1">
+									<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+										<a href={ templ.SafeURL("/settings/flows/" + f.ID) } class="font-emphasis hover:underline">{ f.Name }</a>
+										if f.Enabled {
+											<span class="status status-ok">On</span>
+										} else {
+											<span class="status status-neutral text-stone-gray">Off</span>
+										}
+									</div>
+									<p class="text-body-sm">{ f.Summary }</p>
+									<p class="text-caption text-stone-gray tabular-nums">
+										Started { i64toa(f.Started) } · finished { i64toa(f.Finished) } · passed to the team { i64toa(f.HandedOver) }
+									</p>
+								</div>
+								<form method="post" action={ templ.SafeURL("/settings/flows/" + f.ID + "/toggle") } class="shrink-0">
+									if f.Enabled {
+										<input type="hidden" name="enabled" value="0"/>
+										<button type="submit" class="btn btn-secondary" aria-label={ "Turn off " + f.Name }>Turn off</button>
+									} else {
+										<input type="hidden" name="enabled" value="1"/>
+										<button type="submit" class="btn btn-secondary" aria-label={ "Turn on " + f.Name }>Turn on</button>
+									}
+								</form>
+							</li>
+						}
+					</ul>
+				}
+			</section>
+			<section class="card space-y-2 p-6 text-body-sm" aria-labelledby="flows-how">
+				<h2 id="flows-how" class="text-label font-emphasis">How menus run</h2>
+				<ul class="list-disc space-y-1 pl-5 text-stone-gray">
+					<li>A menu that starts on new conversations runs before the AI assistant. The first one that fits the channel runs.</li>
+					<li>A menu that starts with a word, like “menu”, runs whenever the customer sends just that word.</li>
+					<li>Customers can answer with the button, the number or the words. After 3 answers that don't fit, a person takes over.</li>
+					<li>If the customer doesn't answer for 30 minutes, or an agent takes over, the menu stops.</li>
+					<li>When a menu passes the customer to the team, their answers are noted in the conversation.</li>
+				</ul>
+			</section>
+		</div>
+	}
+}
+
+// FlowStepLine is one step in the editor.
+type FlowStepLine struct {
+	ID      string
+	Kind    string
+	Text    string
+	Save    string
+	Check   string
+	Next    string
+	Team    string
+	Options []FlowOptionLine
+}
+
+// FlowOptionLine is one choice of a menu step.
+type FlowOptionLine struct {
+	Label string
+	Next  string
+}
+
+// PreviewLine is one message in the preview.
+type PreviewLine struct {
+	FromCustomer bool
+	Text         string
+	Options      []string
+}
+
+// FlowEditorView is the chat-menu editor.
+type FlowEditorView struct {
+	ID       string
+	Form     Form // name, keywords; Error for the whole menu
+	Enabled  bool
+	Trigger  string
+	Channel  string
+	Steps    []FlowStepLine
+	Kinds    []Option
+	Checks   []Option
+	Targets  []Option // steps a choice can lead to
+	Teams    []Option
+	CanAdd   bool
+	MaxOpts  int
+	Preview  []PreviewLine
+	// PreviewState carries the preview's place between requests.
+	PreviewState string
+	PreviewLog   string
+	PreviewEnd   string // "" while running, else how it ended
+	Previewing   bool
+}
+
+templ FlowEditorPage(v FlowEditorView) {
+	@AppLayout("Chat menu", NavSettings) {
+		@BackLink("/settings/flows", "Chat menus")
+		if v.ID == "" {
+			@PageHeader("New chat menu", "")
+		} else {
+			@PageHeader(v.Form.Value("name"), "")
+		}
+		@FlowEditor(v)
+		if v.ID != "" {
+			<form method="post" action={ templ.SafeURL("/settings/flows/" + v.ID + "/delete") } class="mt-6 max-w-5xl" hx-confirm={ "Delete the chat menu “" + v.Form.Value("name") + "”? Customers in it carry on as usual." }>
+				<button type="submit" class="btn btn-ghost border border-soft-mist text-danger">Delete chat menu</button>
+			</form>
+		}
+	}
+}
+
+func flowAction(id string) string {
+	if id == "" {
+		return "/settings/flows"
+	}
+	return "/settings/flows/" + id
+}
+
+func flowRefresh() templ.Attributes {
+	return templ.Attributes{
+		"hx-post":    "/settings/flows/editor",
+		"hx-target":  "#flow-editor",
+		"hx-select":  "#flow-editor",
+		"hx-swap":    "outerHTML show:none focus-scroll:false",
+		"hx-include": "#flow-form",
+	}
+}
+
+templ FlowEditor(v FlowEditorView) {
+	<div id="flow-editor" class="grid max-w-5xl gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start" hx-disinherit="*">
+		<form id="flow-form" method="post" action={ templ.SafeURL(flowAction(v.ID)) } class="min-w-0 space-y-6" novalidate>
+			@defaultSubmit()
+			<input type="hidden" name="id" value={ v.ID }/>
+			<input type="hidden" name="preview_state" value={ v.PreviewState }/>
+			<input type="hidden" name="preview_log" value={ v.PreviewLog }/>
+			@FormError(v.Form)
+			<section class="card space-y-5 p-6">
+				@Field(v.Form, FieldOpts{Name: "name", Label: "Name", Required: true, MaxLength: 60, Autocomplete: "off", Hint: "For you and your team, like Main menu."})
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div>
+						<label class="label" for="trigger">Starts</label>
+						<select id="trigger" name="trigger" class="input" { flowRefresh()... }>
+							<option value="new" selected?={ v.Trigger == "new" }>On every new conversation</option>
+							<option value="keyword" selected?={ v.Trigger == "keyword" }>When the customer sends a word</option>
+						</select>
+					</div>
+					<div>
+						<label class="label" for="channel">On</label>
+						<select id="channel" name="channel" class="input">
+							<option value="" selected?={ v.Channel == "" }>Website chat and WhatsApp</option>
+							<option value="webchat" selected?={ v.Channel == "webchat" }>Website chat only</option>
+							<option value="whatsapp" selected?={ v.Channel == "whatsapp" }>WhatsApp only</option>
+						</select>
+					</div>
+				</div>
+				if v.Trigger == "keyword" {
+					@Field(v.Form, FieldOpts{Name: "keywords", Label: "Words that start it", MaxLength: 200, Autocomplete: "off", Hint: "Separate with commas, like menu, help, mula. The customer sends just the word."})
+				} else {
+					@Field(v.Form, FieldOpts{Name: "keywords", Label: "Also starts with these words (optional)", MaxLength: 200, Autocomplete: "off", Hint: "Like menu, so customers can see the choices again. Separate with commas."})
+				}
+				<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-soft-mist p-3 text-body-sm has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40">
+					<input type="checkbox" name="enabled" value="1" class="mt-0.5 h-4 w-4 shrink-0 accent-midnight-wine" checked?={ v.Enabled }/>
+					<span>
+						<span class="font-emphasis">Menu is on</span><br/>
+						<span class="text-stone-gray">Try it in the preview first; customers only see it when it's on.</span>
+					</span>
+				</label>
+			</section>
+			<section class="space-y-3" aria-labelledby="steps-heading">
+				<div>
+					<h2 id="steps-heading" class="text-label font-emphasis">Steps</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">{ "The menu starts at step 1. Use {name} for the customer's first name and {company} for your company's name." }</p>
+				</div>
+				if v.Form.Err("steps") != "" {
+					<p class="error" role="alert">{ v.Form.Err("steps") }</p>
+				}
+				<ol class="space-y-3" role="list">
+					for i, s := range v.Steps {
+						<li class="card space-y-3 p-4 sm:p-5">
+							@flowStep(v, i, s)
+						</li>
+					}
+				</ol>
+				if v.CanAdd {
+					<button type="submit" formaction="/settings/flows/editor" name="do" value="add_step" class="btn btn-secondary" { flowRefresh()... }>Add step</button>
+				}
+			</section>
+			<div class="flex flex-wrap items-center gap-3">
+				<button type="submit" class="btn btn-primary">
+					if v.ID == "" {
+						Save chat menu
+					} else {
+						Save changes
+					}
+				</button>
+			</div>
+		</form>
+		@flowPreview(v)
+	</div>
+}
+
+// defaultSubmit makes Enter in a text box save the form, instead of pressing
+// the first button on the page (which might be Remove).
+templ defaultSubmit() {
+	<button type="submit" class="sr-only" tabindex="-1" aria-hidden="true">Save</button>
+}
+
+func stepLabel(i int) string { return "Step " + itoa(i+1) }
+
+templ flowStep(v FlowEditorView, i int, s FlowStepLine) {
+	<input type="hidden" name="step_id" value={ s.ID }/>
+	<div class="flex flex-wrap items-center justify-between gap-2">
+		<h3 class="font-emphasis">{ stepLabel(i) }</h3>
+		<div class="flex items-center gap-1">
+			if i > 0 {
+				<button type="submit" formaction="/settings/flows/editor" name="do" value={ "up:" + itoa(i) } class="btn btn-ghost h-9 px-2 text-body-sm" aria-label={ "Move " + stepLabel(i) + " up" } { flowRefresh()... }>↑</button>
+			}
+			if i < len(v.Steps)-1 {
+				<button type="submit" formaction="/settings/flows/editor" name="do" value={ "down:" + itoa(i) } class="btn btn-ghost h-9 px-2 text-body-sm" aria-label={ "Move " + stepLabel(i) + " down" } { flowRefresh()... }>↓</button>
+			}
+			if len(v.Steps) > 1 {
+				<button type="submit" formaction="/settings/flows/editor" name="do" value={ "del_step:" + itoa(i) } class="btn btn-ghost h-9 text-body-sm" aria-label={ "Remove " + stepLabel(i) } { flowRefresh()... }>Remove</button>
+			}
+		</div>
+	</div>
+	<div>
+		<label class="sr-only" for={ "kind-" + itoa(i) }>{ stepLabel(i) }: what it does</label>
+		<select id={ "kind-" + itoa(i) } name="step_kind" class="input" { flowRefresh()... }>
+			for _, k := range v.Kinds {
+				<option value={ k.Value } selected?={ k.Value == s.Kind }>{ k.Label }</option>
+			}
+		</select>
+	</div>
+	<div>
+		<label class="label" for={ "text-" + itoa(i) }>{ stepTextLabel(s.Kind) }</label>
+		<textarea id={ "text-" + itoa(i) } name="step_text" rows="3" maxlength="1000" class="input h-auto py-2">{ s.Text }</textarea>
+	</div>
+	switch s.Kind {
+		case "menu":
+			<input type="hidden" name="step_check" value=""/>
+			<input type="hidden" name="step_next" value=""/>
+			<input type="hidden" name="step_team" value=""/>
+			<fieldset class="space-y-2">
+				<legend class="label">Choices <span class="font-normal text-stone-gray">(up to 24 characters each)</span></legend>
+				for j, o := range s.Options {
+					<div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
+						<input type="hidden" name="opt_step" value={ s.ID }/>
+						<label class="sr-only" for={ "opt-" + itoa(i) + "-" + itoa(j) }>Choice { itoa(j + 1) }</label>
+						<input id={ "opt-" + itoa(i) + "-" + itoa(j) } name="opt_label" class="input" maxlength="24" autocomplete="off" value={ o.Label } placeholder={ "Choice " + itoa(j+1) }/>
+						<label class="sr-only" for={ "optnext-" + itoa(i) + "-" + itoa(j) }>Choice { itoa(j + 1) } leads to</label>
+						<select id={ "optnext-" + itoa(i) + "-" + itoa(j) } name="opt_next" class="input">
+							if o.Next == "" {
+								<option value="" selected>Leads to…</option>
+							}
+							for _, t := range v.Targets {
+								<option value={ t.Value } selected?={ t.Value == o.Next }>→ { t.Label }</option>
+							}
+						</select>
+						<button type="submit" formaction="/settings/flows/editor" name="do" value={ "del_opt:" + itoa(i) + ":" + itoa(j) } class="btn btn-ghost h-11 justify-self-start text-body-sm" aria-label={ "Remove choice " + itoa(j+1) + " of " + stepLabel(i) } { flowRefresh()... }>Remove</button>
+					</div>
+				}
+				if len(s.Options) < v.MaxOpts {
+					<button type="submit" formaction="/settings/flows/editor" name="do" value={ "add_opt:" + itoa(i) } class="btn btn-ghost border border-soft-mist text-body-sm" { flowRefresh()... }>Add choice</button>
+				}
+			</fieldset>
+			<div>
+				<label class="label" for={ "save-" + itoa(i) }>Note the choice as <span class="font-normal text-stone-gray">(optional)</span></label>
+				<input id={ "save-" + itoa(i) } name="step_save" class="input" maxlength="40" autocomplete="off" value={ s.Save } placeholder="Topic"/>
+			</div>
+		case "question":
+			<input type="hidden" name="step_team" value=""/>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<div>
+					<label class="label" for={ "save-" + itoa(i) }>Answer is called</label>
+					<input id={ "save-" + itoa(i) } name="step_save" class="input" maxlength="40" autocomplete="off" value={ s.Save } placeholder="Order number"/>
+				</div>
+				<div>
+					<label class="label" for={ "check-" + itoa(i) }>Accept</label>
+					<select id={ "check-" + itoa(i) } name="step_check" class="input">
+						for _, c := range v.Checks {
+							<option value={ c.Value } selected?={ c.Value == s.Check }>{ c.Label }</option>
+						}
+					</select>
+				</div>
+			</div>
+			@stepNext(v, i, s)
+		case "message":
+			<input type="hidden" name="step_save" value=""/>
+			<input type="hidden" name="step_check" value=""/>
+			<input type="hidden" name="step_team" value=""/>
+			@stepNext(v, i, s)
+		case "handover":
+			<input type="hidden" name="step_save" value=""/>
+			<input type="hidden" name="step_check" value=""/>
+			<input type="hidden" name="step_next" value=""/>
+			<div>
+				<label class="label" for={ "team-" + itoa(i) }>To</label>
+				<select id={ "team-" + itoa(i) } name="step_team" class="input">
+					<option value="" selected?={ s.Team == "" }>The usual queue (the AI assistant picks the team)</option>
+					for _, t := range v.Teams {
+						<option value={ t.Value } selected?={ t.Value == s.Team }>{ t.Label } team</option>
+					}
+				</select>
+				<p class="hint">The customer's answers are noted in the conversation for the team.</p>
+			</div>
+		default:
+			<input type="hidden" name="step_save" value=""/>
+			<input type="hidden" name="step_check" value=""/>
+			<input type="hidden" name="step_next" value=""/>
+			<input type="hidden" name="step_team" value=""/>
+			<p class="hint mt-0">After this, the AI assistant answers if it's on; otherwise the conversation waits for your team as usual.</p>
+	}
+}
+
+templ stepNext(v FlowEditorView, i int, s FlowStepLine) {
+	<div>
+		<label class="label" for={ "next-" + itoa(i) }>Then</label>
+		<select id={ "next-" + itoa(i) } name="step_next" class="input">
+			<option value="" selected?={ s.Next == "" }>Go to the next step</option>
+			for _, t := range v.Targets {
+				if t.Value != s.ID {
+					<option value={ t.Value } selected?={ t.Value == s.Next }>Go to { t.Label }</option>
+				}
+			}
+		</select>
+	</div>
+}
+
+func stepTextLabel(kind string) string {
+	switch kind {
+	case "menu":
+		return "Question above the choices"
+	case "question":
+		return "Question"
+	case "handover", "finish":
+		return "Message (optional)"
+	}
+	return "Message"
+}
+
+templ flowPreview(v FlowEditorView) {
+	<aside class="card space-y-3 p-5 lg:sticky lg:top-20" aria-labelledby="preview-heading">
+		<div class="flex items-center justify-between gap-2">
+			<h2 id="preview-heading" class="text-label font-emphasis">Try it</h2>
+			<form { flowRefresh()... }>
+				<button type="submit" name="do" value="preview_start" class="btn btn-secondary h-9 text-body-sm">
+					if v.Previewing {
+						Start again
+					} else {
+						Start
+					}
+				</button>
+			</form>
+		</div>
+		<p class="text-caption text-stone-gray">Runs what's on this page, saved or not, as a customer called Siti. Nothing is sent.</p>
+		if v.Previewing {
+			<ol class="max-h-[420px] space-y-2 overflow-y-auto rounded-lg bg-warm-parchment p-3 text-body-sm" aria-live="polite" data-scroll-bottom>
+				for _, l := range v.Preview {
+					if l.FromCustomer {
+						<li class="ml-auto w-fit max-w-[85%] whitespace-pre-line rounded-2xl rounded-br-md bg-midnight-wine px-3 py-2 text-paper-white">{ l.Text }</li>
+					} else {
+						<li class="mr-auto max-w-[85%]">
+							<p class="whitespace-pre-line rounded-2xl rounded-bl-md border border-soft-mist bg-paper-white px-3 py-2">{ l.Text }</p>
+							if len(l.Options) > 0 {
+								<ul class="mt-1.5 flex flex-wrap gap-1.5" role="list">
+									for _, o := range l.Options {
+										<li><span class="inline-flex rounded-full border border-royal-violet/40 bg-lilac-mist/50 px-2.5 py-1 text-caption">{ o }</span></li>
+									}
+								</ul>
+							}
+						</li>
+					}
+				}
+			</ol>
+			if v.PreviewEnd != "" {
+				<p class="text-body-sm font-emphasis">{ v.PreviewEnd }</p>
+			} else {
+				<form class="flex gap-2" { flowRefresh()... }>
+					<input type="hidden" name="do" value="preview_reply"/>
+					<label for="preview-input" class="sr-only">Reply as the customer</label>
+					<input id="preview-input" name="preview_input" class="input h-11 min-w-0 flex-1" placeholder="Reply as the customer" autocomplete="off" autofocus/>
+					<button type="submit" class="btn btn-primary h-11">Send</button>
+				</form>
+			}
+		} else {
+			<p class="rounded-lg bg-warm-parchment p-3 text-body-sm text-stone-gray">Press Start to see the menu as a customer would.</p>
+		}
+	</aside>
+}

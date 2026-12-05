@@ -242,6 +242,7 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 	var res Received
 	var conv store.Conversation
 	newConversation := false
+	flowAssign := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		var err error
@@ -350,6 +351,12 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 		if n, ok := ticketLookup(in.Body); ok && in.MediaKind == "" {
 			return s.answerLookup(ctx, tx, o, conv, res.Contact.ID, n, in.Body)
 		}
+		// A chat menu answers first, if one is running or starts now.
+		done, err := s.runFlow(ctx, tx, o, conv, res.Contact, in, newConversation, msg.ID)
+		if err != nil || done.handled {
+			flowAssign = done.assign
+			return err
+		}
 		if conv.BotActive {
 			// The assistant answers; it mentions business hours itself if
 			// it hands over to a person.
@@ -380,6 +387,11 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 	s.hub.Publish(ctx, realtime.EventInbox, realtime.OrgTopic(o.ID.String()))
 	if newConversation {
 		s.hub.Publish(ctx, realtime.EventConversation, realtime.OrgTopic(o.ID.String()))
+	}
+	if flowAssign && s.queue != nil {
+		if err := s.queue.AssignWaiting(ctx, o.ID); err != nil {
+			return res, err
+		}
 	}
 	return res, nil
 }

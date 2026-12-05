@@ -6,6 +6,8 @@ type SimMessage struct {
 	Text   string
 	Status string
 	Time   string
+	// Reply buttons or list choices sent with it.
+	Options []string
 }
 
 // SimulatorView is the WhatsApp simulator page.
@@ -77,7 +79,7 @@ templ SimulatorPage(v SimulatorView) {
 					hx-trigger="every 1s"
 					hx-swap="innerHTML"
 				>
-					@SimPhoneMessages(v.Messages)
+					@SimPhoneMessages(v.Messages, v.Number, v.Name)
 				</div>
 				<form class="border-t border-ink-charcoal/10 bg-paper-white p-3" hx-post="/dev/whatsapp/send" hx-target="#sim-chat" hx-swap="innerHTML" data-reset-on-success>
 					<input type="hidden" name="number" value={ v.Number }/>
@@ -98,13 +100,27 @@ templ SimulatorPage(v SimulatorView) {
 	}
 }
 
-templ SimPhoneMessages(msgs []SimMessage) {
+templ SimPhoneMessages(msgs []SimMessage, number, name string) {
 	<ol class="flex flex-col gap-2">
 		for _, m := range msgs {
 			if m.FromUs {
 				<li class="mr-auto max-w-[85%] rounded-lg bg-paper-white px-3 py-2 text-body-sm">
 					<p class="whitespace-pre-line">{ m.Text }</p>
 					<p class="mt-1 text-right text-caption text-stone-gray">{ m.Time } · { m.Status }</p>
+					if len(m.Options) > 0 {
+						<ul class="mt-2 grid gap-1 border-t border-ink-charcoal/10 pt-2" role="list" aria-label="Choices">
+							for _, o := range m.Options {
+								<li>
+									<form hx-post="/dev/whatsapp/send" hx-target="#sim-chat" hx-swap="innerHTML">
+										<input type="hidden" name="number" value={ number }/>
+										<input type="hidden" name="name" value={ name }/>
+										<input type="hidden" name="text" value={ o }/>
+										<button type="submit" name="kind" value="choice" class="flex min-h-9 w-full items-center justify-center rounded-md text-body-sm font-emphasis text-deep-lagoon hover:bg-deep-lagoon/5">{ o }</button>
+									</form>
+								</li>
+							}
+						</ul>
+					}
 				</li>
 			} else {
 				<li class="ml-auto max-w-[85%] rounded-lg bg-[#d9fdd3] px-3 py-2 text-body-sm">

@@ -118,6 +118,7 @@ func (s *Server) inboxView(r *http.Request, view string, selected *uuid.UUID) (t
 			row.LongWait = time.Since(*c.WaitingSince) >= LongWait
 		}
 		row.Bot = c.BotActive && c.Status == store.ConversationStatusOpen
+		row.Menu = c.FlowID != nil
 		if !row.Bot && row.Waiting && c.HandoffReason != "" && c.HandoffReason != "agent_took_over" {
 			row.HandedOver = conversation.HandoffReasons[c.HandoffReason]
 		}
@@ -155,7 +156,7 @@ func messageViews(r *http.Request, msgs []store.ListMessagesRow, contactName str
 		v := templates.MessageView{
 			ID: m.ID, Sender: string(m.Sender), Author: author, Body: m.Body, Time: shortTime(r, m.CreatedAt),
 			Template: m.TemplateName, MediaKind: m.MediaKind, MediaName: m.MediaFilename,
-			ConvID: m.ConversationID.String(),
+			ConvID: m.ConversationID.String(), Options: m.Options,
 		}
 		if m.Delivery.Valid && !forCustomer {
 			v.Delivery = string(m.Delivery.DeliveryStatus)

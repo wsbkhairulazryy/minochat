@@ -256,3 +256,36 @@ func (s *Service) SetContactLabels(ctx context.Context, agent store.User, contac
 	s.hub.Publish(ctx, realtime.EventInbox, realtime.OrgTopic(agent.OrganizationID.String()))
 	return nil
 }
+
+// AutoHandBack gives the conversation back to the AI assistant.
+func (s *Service) AutoHandBack(ctx context.Context, orgID, convID uuid.UUID, rule string) error {
+	c, err := s.autoConv(ctx, orgID, convID)
+	if err != nil {
+		return err
+	}
+	if c.BotActive {
+		return ErrNoChange
+	}
+	o, err := store.New(s.pool).GetOrganization(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	if c.Status != store.ConversationStatusOpen || !s.botEnabled(ctx, o, c.Channel) {
+		return ErrBotUnavailable
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if err := q.HandBackToBot(ctx, convID); err != nil {
+			return err
+		}
+		return note(ctx, q, orgID, convID, nil, "Automation ("+rule+"): gave the conversation back to the AI assistant.")
+	})
+	if err != nil {
+		return err
+	}
+	s.changed(ctx, c)
+	if c.AssigneeID != nil && s.queue != nil {
+		return s.queue.AssignWaiting(ctx, orgID)
+	}
+	return nil
+}

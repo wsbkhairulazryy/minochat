@@ -50,11 +50,12 @@ var simTemplates = []struct{ Name, Body string }{
 }
 
 type simMessage struct {
-	ID     string
-	FromUs bool // false: the customer sent it
-	Text   string
-	Status string
-	Time   time.Time
+	ID      string
+	FromUs  bool // false: the customer sent it
+	Text    string
+	Status  string
+	Time    time.Time
+	Options []string
 }
 
 type simulator struct {
@@ -207,9 +208,20 @@ func (s *Server) simGraphSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		To       string                `json:"to"`
-		Type     string                `json:"type"`
-		Text     struct{ Body string } `json:"text"`
+		To          string                `json:"to"`
+		Type        string                `json:"type"`
+		Text        struct{ Body string } `json:"text"`
+		Interactive struct {
+			Body   struct{ Text string } `json:"body"`
+			Action struct {
+				Buttons []struct {
+					Reply struct{ Title string } `json:"reply"`
+				} `json:"buttons"`
+				Sections []struct {
+					Rows []struct{ Title string } `json:"rows"`
+				} `json:"sections"`
+			} `json:"action"`
+		} `json:"interactive"`
 		Template struct {
 			Name       string `json:"name"`
 			Components []struct {
@@ -222,6 +234,18 @@ func (s *Server) simGraphSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := req.Text.Body
+	var options []string
+	if req.Type == "interactive" {
+		text = req.Interactive.Body.Text
+		for _, b := range req.Interactive.Action.Buttons {
+			options = append(options, b.Reply.Title)
+		}
+		for _, sec := range req.Interactive.Action.Sections {
+			for _, row := range sec.Rows {
+				options = append(options, row.Title)
+			}
+		}
+	}
 	if req.Type == "template" {
 		var params []string
 		for _, c := range req.Template.Components {
@@ -236,7 +260,7 @@ func (s *Server) simGraphSend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id := s.sim.nextID("wamid.SIMOUT")
-	s.sim.add(req.To, &simMessage{ID: id, FromUs: true, Text: text, Status: "sent", Time: time.Now()})
+	s.sim.add(req.To, &simMessage{ID: id, FromUs: true, Text: text, Options: options, Status: "sent", Time: time.Now()})
 	writeJSON(w, map[string]any{
 		"messaging_product": "whatsapp",
 		"contacts":          []map[string]any{{"input": req.To, "wa_id": req.To}},
@@ -345,14 +369,14 @@ func (s *Server) simMessages(r *http.Request, number string) []templates.SimMess
 	loc := org.Location(currentOrg(r.Context()).Timezone)
 	var out []templates.SimMessage
 	for _, m := range s.sim.chat(number) {
-		out = append(out, templates.SimMessage{FromUs: m.FromUs, Text: m.Text, Status: m.Status, Time: m.Time.In(loc).Format("15:04")})
+		out = append(out, templates.SimMessage{FromUs: m.FromUs, Text: m.Text, Options: m.Options, Status: m.Status, Time: m.Time.In(loc).Format("15:04")})
 	}
 	return out
 }
 
 func (s *Server) simPhone(w http.ResponseWriter, r *http.Request) {
-	number, _ := simCustomer(r)
-	s.render(w, r, http.StatusOK, templates.SimPhoneMessages(s.simMessages(r, number)))
+	number, name := simCustomer(r)
+	s.render(w, r, http.StatusOK, templates.SimPhoneMessages(s.simMessages(r, number), number, name))
 }
 
 func randomHex(n int) string {
@@ -413,13 +437,17 @@ func (s *Server) simSend(w http.ResponseWriter, r *http.Request) {
 		msg["type"] = "document"
 		msg["document"] = map[string]any{"id": s.sim.nextID("sim-media-doc-"), "mime_type": "application/pdf", "filename": "invoice-1042.pdf", "caption": text}
 		shown = "📄 invoice-1042.pdf " + text
+	case "choice":
+		// The customer tapped a reply button.
+		msg["type"] = "interactive"
+		msg["interactive"] = map[string]any{"type": "button_reply", "button_reply": map[string]any{"id": "opt", "title": text}}
 	case "location":
 		msg["type"] = "location"
 		msg["location"] = map[string]any{"latitude": 3.1579, "longitude": 101.7116, "name": "Petronas Twin Towers", "address": "Kuala Lumpur City Centre"}
 		shown = "📍 Petronas Twin Towers"
 	default:
 		if text == "" {
-			s.render(w, r, http.StatusOK, templates.SimPhoneMessages(s.simMessages(r, number)))
+			s.render(w, r, http.StatusOK, templates.SimPhoneMessages(s.simMessages(r, number), number, name))
 			return
 		}
 		msg["type"] = "text"
@@ -434,5 +462,5 @@ func (s *Server) simSend(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "MinoChat didn't accept the webhook: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	s.render(w, r, http.StatusOK, templates.SimPhoneMessages(s.simMessages(r, number)))
+	s.render(w, r, http.StatusOK, templates.SimPhoneMessages(s.simMessages(r, number), number, name))
 }

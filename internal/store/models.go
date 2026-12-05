@@ -709,6 +709,24 @@ type BackupRun struct {
 	Note       string    `json:"note"`
 }
 
+type ChatFlow struct {
+	ID             uuid.UUID  `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	Name           string     `json:"name"`
+	Enabled        bool       `json:"enabled"`
+	Trigger        string     `json:"trigger"`
+	Keywords       []string   `json:"keywords"`
+	Channel        string     `json:"channel"`
+	Steps          []byte     `json:"steps"`
+	Position       int32      `json:"position"`
+	StartedCount   int64      `json:"started_count"`
+	FinishedCount  int64      `json:"finished_count"`
+	HandoverCount  int64      `json:"handover_count"`
+	CreatedBy      *uuid.UUID `json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
 type Contact struct {
 	ID             uuid.UUID `json:"id"`
 	OrganizationID uuid.UUID `json:"organization_id"`
@@ -757,6 +775,11 @@ type Conversation struct {
 	FirstAgentReplyAt    *time.Time         `json:"first_agent_reply_at"`
 	CsatRequestedAt      *time.Time         `json:"csat_requested_at"`
 	Labels               []string           `json:"labels"`
+	FlowID               *uuid.UUID         `json:"flow_id"`
+	FlowStep             string             `json:"flow_step"`
+	FlowVars             []byte             `json:"flow_vars"`
+	FlowTries            int32              `json:"flow_tries"`
+	FlowAt               *time.Time         `json:"flow_at"`
 }
 
 type CsatResponse struct {
@@ -825,6 +848,7 @@ type Message struct {
 	TemplateName   string             `json:"template_name"`
 	Internal       bool               `json:"internal"`
 	AiSources      []byte             `json:"ai_sources"`
+	Options        []string           `json:"options"`
 }
 
 type Notification struct {
@@ -859,6 +883,7 @@ type Organization struct {
 	CsatEnabled          bool      `json:"csat_enabled"`
 	RetentionDays        int32     `json:"retention_days"`
 	PrivacyUrl           string    `json:"privacy_url"`
+	WebhookSecret        string    `json:"webhook_secret"`
 }
 
 type PasswordToken struct {
@@ -945,6 +970,15 @@ type Ticket struct {
 	ClosedAt                *time.Time     `json:"closed_at"`
 	CreatedAt               time.Time      `json:"created_at"`
 	UpdatedAt               time.Time      `json:"updated_at"`
+	Process                 []byte         `json:"process"`
+	Stage                   int32          `json:"stage"`
+	StageStartedAt          *time.Time     `json:"stage_started_at"`
+	StageDueAt              *time.Time     `json:"stage_due_at"`
+	StageWarnedAt           *time.Time     `json:"stage_warned_at"`
+	ChecklistDone           []string       `json:"checklist_done"`
+	Approval                string         `json:"approval"`
+	ApprovalBy              *uuid.UUID     `json:"approval_by"`
+	ApprovalAt              *time.Time     `json:"approval_at"`
 }
 
 type TicketCategory struct {
@@ -962,6 +996,16 @@ type TicketEvent struct {
 	AuthorID       *uuid.UUID      `json:"author_id"`
 	Body           string          `json:"body"`
 	CreatedAt      time.Time       `json:"created_at"`
+}
+
+type TicketProcess struct {
+	ID             uuid.UUID `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+	CategoryID     uuid.UUID `json:"category_id"`
+	Name           string    `json:"name"`
+	Stages         []byte    `json:"stages"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type User struct {

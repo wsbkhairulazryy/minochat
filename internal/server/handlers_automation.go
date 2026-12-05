@@ -40,7 +40,7 @@ func (s *Server) handleAutomation(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	v := templates.AutomationView{AtLimit: len(rules) >= automation.MaxRules}
+	v := templates.AutomationView{AtLimit: len(rules) >= automation.MaxRules, WebhookSecret: currentOrg(ctx).WebhookSecret}
 	for _, rule := range rules {
 		when, ifs, then := rule.Describe(refs)
 		row := templates.RuleSummary{ID: rule.ID.String(), Name: rule.Name, Enabled: rule.Enabled,
@@ -390,7 +390,7 @@ func (s *Server) renderRuleEditor(w http.ResponseWriter, r *http.Request, status
 // fitValue clears a value a dropdown doesn't offer (after its field changed).
 func fitValue(l templates.RuleLine) string {
 	switch l.Kind {
-	case automation.KindKeywords, automation.KindLabel, automation.KindText:
+	case automation.KindKeywords, automation.KindLabel, automation.KindText, automation.KindURL:
 		return l.Value
 	case automation.KindNone:
 		return ""
@@ -454,6 +454,10 @@ func choices(kind string, cond bool, refs automation.Refs) ([]templates.Option, 
 	case automation.KindWho:
 		out := []templates.Option{opt("supervisors", "Supervisors and admins"), opt("assignee", "Whoever has it"), opt("team", "Its team")}
 		return append(out, sortedOptions(refs.Users, "")...), ""
+	case automation.KindFlow:
+		return sortedOptions(refs.Flows, ""), "Make a chat menu first, under Chat menus."
+	case automation.KindURL:
+		return nil, "https://example.com/minochat-hook"
 	case automation.KindKeywords:
 		return nil, "refund, pulang duit, bayaran balik"
 	case automation.KindLabel:

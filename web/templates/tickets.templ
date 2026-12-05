@@ -8,6 +8,7 @@ type TicketCounts struct {
 	Unassigned int64
 	Open       int64
 	Breached   int64
+	Approvals  int64
 }
 
 // TicketRow is one ticket in the list.
@@ -21,6 +22,8 @@ type TicketRow struct {
 	Urgent   bool   // urgent or high: shown with weight
 	Assignee string
 	Target   SLALabel
+	// Stage of its process ("Approval · waiting"), if it has one.
+	Stage string
 }
 
 // SLALabel describes where a ticket stands against its targets.
@@ -50,6 +53,9 @@ templ TicketsPage(v TicketListView) {
 					@ticketTab(v, "unassigned", "Unassigned", v.Counts.Unassigned)
 					@ticketTab(v, "open", "All open", v.Counts.Open)
 					@ticketTab(v, "breached", "Missed target", v.Counts.Breached)
+					if v.Counts.Approvals > 0 || v.View == "approvals" {
+						@ticketTab(v, "approvals", "Waiting for approval", v.Counts.Approvals)
+					}
 					@ticketTab(v, "done", "Resolved and closed", -1)
 				</nav>
 				<form method="get" action="/tickets" class="flex w-full gap-2 sm:w-auto" role="search">
@@ -67,6 +73,8 @@ templ TicketsPage(v TicketListView) {
 						No open tickets are assigned to you.
 					} else if v.View == "breached" {
 						No open ticket has missed a target.
+					} else if v.View == "approvals" {
+						Nothing is waiting for approval.
 					} else {
 						No tickets here yet. Open one from a conversation in the inbox, or with New ticket.
 					}
@@ -97,6 +105,9 @@ templ TicketsPage(v TicketListView) {
 												· { r.Category }
 											}
 										</p>
+										if r.Stage != "" {
+											<p class="mt-0.5 text-caption"><span class="rounded border border-soft-mist bg-paper-white px-1.5">{ r.Stage }</span></p>
+										}
 									</td>
 									<td class="px-4 py-3" data-label="Status">{ r.Status }</td>
 									<td class={ "px-4 py-3", templ.KV("font-emphasis", r.Urgent) } data-label="Priority">{ r.Priority }</td>
@@ -248,11 +259,23 @@ type TicketView struct {
 	Categories   []Option
 	Teams        []Option
 	People       []Option
+	Process      *TicketProcessView
 }
 
 templ TicketPage(v TicketView) {
 	@AppLayout("#"+v.Number+" "+v.Subject, NavTickets) {
-		<div id="ticket" hx-get={ "/tickets/" + v.Number } hx-trigger="live:ticket from:body" hx-select="#ticket-activity" hx-target="#ticket-activity" hx-swap="outerHTML" hx-disinherit="*">
+		<div
+			id="ticket"
+			hx-get={ "/tickets/" + v.Number }
+			hx-trigger="live:ticket from:body"
+			hx-select="#ticket-activity"
+			hx-target="#ticket-activity"
+			hx-swap="outerHTML"
+			if v.Process != nil {
+				hx-select-oob="#ticket-process"
+			}
+			hx-disinherit="*"
+		>
 			@BackLink("/tickets", "Tickets")
 			<div class="mb-8">
 				<p class="flex flex-wrap items-center gap-2 text-body-sm text-stone-gray">
@@ -276,6 +299,9 @@ templ TicketPage(v TicketView) {
 			</div>
 			<div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
 				<div class="min-w-0 space-y-6">
+					if v.Process != nil {
+						@TicketProcessPanel(*v.Process)
+					}
 					if v.Description != "" {
 						<section class="card p-6" aria-labelledby="details-heading">
 							<h2 id="details-heading" class="font-emphasis">Details</h2>
@@ -397,6 +423,7 @@ templ NotificationsPage(list []NotificationView) {
 
 // TicketSettingsView is Settings → Tickets.
 type TicketSettingsView struct {
+	Processes    []ProcessRow
 	Categories   []Option
 	CategoryForm Form
 	Targets      []TargetRow
@@ -484,6 +511,7 @@ templ TicketSettingsPage(v TicketSettingsView) {
 					}
 				</form>
 			</section>
+			@processList(v.Processes, len(v.Categories) > 0)
 		</div>
 	}
 }

@@ -259,6 +259,8 @@ func (s *Service) SendWhatsApp(ctx context.Context, orgID uuid.UUID, messageID i
 	var wamid string
 	if tmpl != nil {
 		wamid, err = s.client(w).SendTemplate(ctx, to, *tmpl)
+	} else if len(m.Options) > 0 {
+		wamid, err = s.client(w).SendChoices(ctx, to, m.Body, m.Options)
 	} else {
 		wamid, err = s.client(w).SendText(ctx, to, m.Body)
 	}

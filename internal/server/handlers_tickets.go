@@ -20,7 +20,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/web/templates"
 )
 
-var ticketViews = map[string]bool{"mine": true, "unassigned": true, "open": true, "breached": true, "done": true}
+var ticketViews = map[string]bool{"mine": true, "unassigned": true, "open": true, "breached": true, "done": true, "approvals": true}
 
 // durationText is "40 min", "3 h 10 min" or "2 d".
 func durationText(d time.Duration) string {
@@ -135,7 +135,7 @@ func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := templates.TicketListView{View: view, Search: search, Counts: templates.TicketCounts{
-		Mine: counts.Mine, Unassigned: counts.Unassigned, Open: counts.Open, Breached: counts.Breached}}
+		Mine: counts.Mine, Unassigned: counts.Unassigned, Open: counts.Open, Breached: counts.Breached, Approvals: counts.Approvals}}
 	now := time.Now()
 	for _, t := range rows {
 		tk := ticketFromList(t)
@@ -145,6 +145,7 @@ func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
 			Status: ticket.StatusLabel(t.Status), Priority: ticket.PriorityLabel(t.Priority),
 			Urgent:   t.Priority == store.TicketPriorityUrgent || t.Priority == store.TicketPriorityHigh,
 			Assignee: t.AssigneeName, Target: listTarget(first, solve, tk),
+			Stage: stageLabel(t.Process, t.Stage, t.Approval),
 		})
 	}
 	s.render(w, r, http.StatusOK, templates.TicketsPage(v))
@@ -338,6 +339,7 @@ func (s *Server) ticketView(r *http.Request, t store.GetTicketByNumberRow, f, cf
 	for _, e := range events {
 		v.Events = append(v.Events, templates.TicketEventView{Kind: string(e.Kind), Author: e.AuthorName, Body: e.Body, Time: displayTime(r, e.CreatedAt)})
 	}
+	v.Process = s.processView(r, t, "")
 	return v, nil
 }
 
@@ -458,6 +460,11 @@ func (s *Server) ticketSettingsView(r *http.Request, catForm templates.Form, tar
 	for _, c := range cats {
 		v.Categories = append(v.Categories, templates.Option{Value: c.ID.String(), Label: c.Name})
 	}
+	procs, err := s.Tickets.Processes(ctx, orgID)
+	if err != nil {
+		return v, err
+	}
+	v.Processes = processRows(procs)
 	targets, err := s.Tickets.Targets(ctx, orgID)
 	if err != nil {
 		return v, err

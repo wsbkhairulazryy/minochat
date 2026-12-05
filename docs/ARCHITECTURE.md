@@ -315,6 +315,44 @@ automation.Service.Handle ──► enabled rules for the trigger ──► once
   `/settings/automation/editor`, which redraws the form so each line offers
   what fits its trigger. It works without JavaScript too (full page).
 
+## Chat menus (Phase 9B)
+
+```
+customer message ──► Receive (in its transaction)
+   CSAT rating? ticket "#1001"? ──► answered first
+   runFlow: keyword ("menu") │ menu running (conversations.flow_*) │ new conversation
+      └─ flow.Flow.Start / Advance (pure: internal/flow) ──► bot messages with options
+         waiting ─► remember step and answers │ handover ─► note + team/queue │ finish ─► AI or queue as usual
+   otherwise ──► AI assistant / routing, as before
+```
+
+- **Tables:** `chat_flows` (steps as JSON, start/finish/handover counts);
+  `conversations.flow_id`, `flow_step`, `flow_vars`, `flow_tries`, `flow_at`;
+  `messages.options` (choices, shown as buttons in the widget and sent as
+  WhatsApp reply buttons or a list).
+- **The editor's "Try it"** runs the same `Advance` on the unsaved form;
+  the preview's place travels in hidden fields, so nothing is stored.
+
+## Ticket processes (Phase 9C)
+
+- `ticket_processes` (one per category, stages as JSON). A ticket keeps a
+  copy in `tickets.process` with `stage`, `stage_due_at`, `checklist_done`
+  and `approval` (`pending`/`rejected`), so editing a process never breaks
+  tickets in flight.
+- Completing a stage needs its checklist ticked; an approval stage asks
+  supervisors and admins (permission `tickets.approve`), who approve or send
+  back with a reason. The last stage resolves the ticket through the normal
+  update, so the customer is told. Tickets → *Waiting for approval* lists
+  what's pending; the SLA check warns owners when a stage passes its target.
+
+## Webhooks (Phase 9A+)
+
+- `automation/webhook.go`: JSON payload (event, rule, contact,
+  conversation, ticket), signed with `organizations.webhook_secret`. The HTTP
+  client checks every address it dials and refuses private, loopback and
+  link-local ones (allowed in development and tests only), follows no
+  redirects and gives up after 10 seconds.
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -333,4 +371,6 @@ automation.Service.Handle ──► enabled rules for the trigger ──► once
 | 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | Done |
 | 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | Done |
 | 8. Go-live | Backups, monitoring, data-protection (PDPA) tooling, load test, deploy pipeline | **Done** (server, domain and accounts: owner) |
-| 9A. Automation | Rules: when / if / then, labels, templates, test mode, activity log | **Done** |
+| 9A. Automation | Rules: when / if / then, labels, templates, test mode, activity log, signed webhooks | **Done** |
+| 9B. Chat menus | Guided choices and questions before the AI assistant, WhatsApp buttons, preview | **Done** |
+| 9C. Ticket processes | Stages per category, checklists, stage targets, supervisor approval | **Done** |

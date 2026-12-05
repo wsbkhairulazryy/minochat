@@ -148,11 +148,11 @@ WHERE id = $1;
 -- name: CreateMessage :one
 INSERT INTO messages (organization_id, conversation_id, sender, sender_user_id, body,
                       external_id, delivery, media_kind, media_mime, media_filename,
-                      media_remote, template_name, internal, ai_sources)
+                      media_remote, template_name, internal, ai_sources, options)
 VALUES ($1, $2, $3, $4, $5,
         sqlc.narg(external_id), sqlc.narg(delivery), sqlc.arg(media_kind), sqlc.arg(media_mime),
         sqlc.arg(media_filename), sqlc.arg(media_remote), sqlc.arg(template_name),
-        sqlc.arg(internal), coalesce(sqlc.narg(ai_sources)::jsonb, '[]'))
+        sqlc.arg(internal), coalesce(sqlc.narg(ai_sources)::jsonb, '[]'), coalesce(sqlc.narg(options)::text[], '{}'))
 ON CONFLICT (organization_id, external_id) WHERE external_id IS NOT NULL DO NOTHING
 RETURNING *;
 

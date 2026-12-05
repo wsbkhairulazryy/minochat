@@ -2,6 +2,24 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 9B–9C defaults: chat menus, ticket processes, webhooks (5 December 2026)
+
+Chosen while building the rest of Phase 9; change any of them by asking.
+
+| Topic | Default |
+|---|---|
+| Chat menus: who | Admins (Settings → Chat menus), up to 20 menus of up to 30 steps |
+| Chat menus: steps | Offer choices (2–10, up to 24 characters, WhatsApp's limit), ask a question (any text, a number, email or phone), send a message, pass to a person (optionally a chosen team), finish |
+| Chat menus: when | On every new conversation (before the AI assistant), and/or when the customer sends a word such as "menu"; per channel or both. A word never takes a customer away from an agent who has them |
+| Chat menus: safety | 3 answers that don't fit hand over to a person; a menu lapses after 30 minutes without an answer, or when an agent takes over; answers are noted for the team on handover |
+| WhatsApp choices | Reply buttons for up to 3 short choices, otherwise a list; the customer's tap comes back as the choice's words |
+| Ticket processes | One per ticket category; 2–12 stages, each with an optional checklist (up to 10 items), a target in business hours, and optional approval |
+| Approvals | Supervisors and admins approve or send back (with a reason); someone else must approve your own request unless you're the only approver; approvers are notified by bell and email |
+| Process changes | Tickets keep a copy of the process they started with; moving an open ticket into a category with a process starts it; finishing the last stage solves the ticket and tells the customer |
+| Stage targets | Owner warned once when a stage passes its target |
+| Webhooks | Rule action "Send to another system": JSON POST, signed (`X-MinoChat-Signature: t=…,v1=HMAC-SHA256(secret, t.body)`), 10-second limit, no redirects, private addresses refused, https only in production; failures show in the activity log and aren't retried |
+| New rule pieces | Trigger "a ticket is about to miss its target" (once per ticket); actions "give back to the AI assistant" and "start a chat menu" |
+
 ## Phase 9A defaults: automation rules (5 December 2026)
 
 Chosen while building Phase 9A; change any of them by asking.

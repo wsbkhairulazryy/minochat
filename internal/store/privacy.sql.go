@@ -474,7 +474,7 @@ const updatePrivacySettings = `-- name: UpdatePrivacySettings :one
 
 UPDATE organizations SET retention_days = $2, privacy_url = $3
 WHERE id = $1
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled, retention_days, privacy_url
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled, retention_days, privacy_url, webhook_secret
 `
 
 type UpdatePrivacySettingsParams struct {
@@ -509,6 +509,7 @@ func (q *Queries) UpdatePrivacySettings(ctx context.Context, arg UpdatePrivacySe
 		&i.CsatEnabled,
 		&i.RetentionDays,
 		&i.PrivacyUrl,
+		&i.WebhookSecret,
 	)
 	return i, err
 }

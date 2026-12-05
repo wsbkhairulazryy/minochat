@@ -18,6 +18,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/automation"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/flow"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
 	"github.com/wsbkhairulazryy/minochat/internal/monitor"
@@ -75,6 +76,7 @@ type Deps struct {
 	Teams         *team.Service
 	Tickets       *ticket.Service
 	Automation    *automation.Service
+	Flows         *flow.Service
 	Privacy       *privacy.Service
 	Watcher       *monitor.Watcher
 	// Metrics are served at /metrics to callers with MetricsToken.
@@ -197,6 +199,10 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/tickets/{number}", s.handleTicket)
 			r.Post("/tickets/{number}", s.handleTicketUpdate)
 			r.Post("/tickets/{number}/comments", s.handleTicketComment)
+			r.Post("/tickets/{number}/checklist", s.handleChecklistItem)
+			r.Post("/tickets/{number}/stage/complete", s.handleStageComplete)
+			r.Post("/tickets/{number}/stage/approve", s.handleStageApprove)
+			r.Post("/tickets/{number}/stage/send-back", s.handleStageSendBack)
 			r.With(s.require(auth.PermReportsView)).Get("/reports", s.handleReports)
 			r.With(s.require(auth.PermReportsView)).Get("/reports/export", s.handleReportExport)
 			r.Get("/notifications", s.handleNotifications)
@@ -277,6 +283,14 @@ func (s *Server) Routes() http.Handler {
 				r.Post("/settings/routing", s.handleRoutingSave)
 				r.Get("/settings/tickets", s.handleTicketSettings)
 				r.Get("/settings/automation", s.handleAutomation)
+				r.Get("/settings/flows", s.handleFlows)
+				r.Get("/settings/flows/new", s.handleFlowNew)
+				r.Post("/settings/flows", s.handleFlowSave)
+				r.Post("/settings/flows/editor", s.handleFlowRedraw)
+				r.Get("/settings/flows/{id}", s.handleFlowEdit)
+				r.Post("/settings/flows/{id}", s.handleFlowSave)
+				r.Post("/settings/flows/{id}/toggle", s.handleFlowToggle)
+				r.Post("/settings/flows/{id}/delete", s.handleFlowDelete)
 				r.Get("/settings/automation/new", s.handleRuleNew)
 				r.Post("/settings/automation", s.handleRuleSave)
 				r.Post("/settings/automation/editor", s.handleRuleRedraw)
@@ -285,6 +299,12 @@ func (s *Server) Routes() http.Handler {
 				r.Post("/settings/automation/{id}/toggle", s.handleRuleToggle)
 				r.Post("/settings/automation/{id}/delete", s.handleRuleDelete)
 				r.Post("/settings/tickets/targets", s.handleTicketTargets)
+				r.Get("/settings/tickets/processes/new", s.handleProcessNew)
+				r.Post("/settings/tickets/processes", s.handleProcessSave)
+				r.Post("/settings/tickets/processes/editor", s.handleProcessRedraw)
+				r.Get("/settings/tickets/processes/{id}", s.handleProcessEdit)
+				r.Post("/settings/tickets/processes/{id}", s.handleProcessSave)
+				r.Post("/settings/tickets/processes/{id}/delete", s.handleProcessDelete)
 				r.Post("/settings/tickets/categories", s.handleTicketCategoryAdd)
 				r.Post("/settings/tickets/categories/suggested", s.handleTicketCategoriesSuggested)
 				r.Post("/settings/tickets/categories/{id}/delete", s.handleTicketCategoryDelete)

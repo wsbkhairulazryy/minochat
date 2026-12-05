@@ -24,12 +24,15 @@ type ConvRow struct {
 	HandedOver string // why the assistant handed over, while waiting
 	Team       string
 	Labels     []string
+	Menu       bool // a chat menu is answering
 }
 
 // MessageView is one message in a thread.
 type MessageView struct {
 	ID     int64
 	Sender string // "contact", "agent" or "system"
+	// Choices offered with a chat-menu message.
+	Options []string
 	Author string
 	Body   string
 	Time   string
@@ -47,6 +50,18 @@ type MessageView struct {
 	Bot      bool
 	Internal bool   // a note for agents only
 	Sources  string // "Based on: Shipping, returns and warranty"
+}
+
+// OptionsText is "Choices: 1. Check my order · 2. Warranty".
+func (m MessageView) OptionsText() string {
+	out := "Choices: "
+	for i, o := range m.Options {
+		if i > 0 {
+			out += " · "
+		}
+		out += itoa(i+1) + ". " + o
+	}
+	return out
 }
 
 // IsAgentNote is a note an agent wrote (other notes are automatic).
@@ -240,7 +255,9 @@ templ ConversationList(v InboxView) {
 					</div>
 					<p class="mt-0.5 truncate text-body-sm text-stone-gray">{ c.Preview }</p>
 					<div class="mt-1.5 flex flex-wrap items-center gap-2 text-caption text-stone-gray">
-						if c.Bot {
+						if c.Bot && c.Menu {
+							<span class="badge">Chat menu</span>
+						} else if c.Bot {
 							<span class="badge">AI answering</span>
 						} else if c.Waiting {
 							<span class={ "status", templ.KV("status-down", c.LongWait), templ.KV("status-neutral", !c.LongWait) }>Waiting { c.WaitingFor }</span>
@@ -530,6 +547,9 @@ templ Thread(msgs []MessageView, forCustomer bool) {
 						{ m.Author } · { m.Time }
 						@deliveryMark(m)
 					</p>
+					if len(m.Options) > 0 {
+						<p class="mt-0.5 text-right text-caption text-stone-gray">{ m.OptionsText() }</p>
+					}
 					if m.Sources != "" {
 						<p class="mt-0.5 text-right text-caption text-stone-gray">{ m.Sources }</p>
 					}

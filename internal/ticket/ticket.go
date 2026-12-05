@@ -297,6 +297,9 @@ func (s *Service) create(ctx context.Context, orgID uuid.UUID, actor *store.User
 		if err := ticketEvent(ctx, q, t, store.TicketEventKindCreated, actorID, what); err != nil {
 			return err
 		}
+		if t, err = s.startProcess(ctx, q, o, t, actorID); err != nil {
+			return err
+		}
 		if in.AssigneeID != nil {
 			u, err := q.GetUserByID(ctx, *in.AssigneeID)
 			if err != nil {
@@ -509,7 +512,14 @@ func (s *Service) Update(ctx context.Context, actor store.User, number int64, ch
 		if len(changes) == 0 {
 			return nil
 		}
-		return ticketEvent(ctx, q, t, store.TicketEventKindChange, &actor.ID, strings.Join(changes, " · "))
+		if err := ticketEvent(ctx, q, t, store.TicketEventKindChange, &actor.ID, strings.Join(changes, " · ")); err != nil {
+			return err
+		}
+		// A category with a process: the ticket starts following it.
+		if !sameID(cur.CategoryID, ch.CategoryID) && (t.Status == store.TicketStatusOpen || t.Status == store.TicketStatusPending) {
+			t, err = s.startProcess(ctx, q, o, t, &actor.ID)
+		}
+		return err
 	})
 	if err != nil {
 		return err
@@ -605,6 +615,9 @@ func (s *Service) CheckSLA(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := s.checkStages(ctx, now); err != nil {
+		return err
+	}
 	// Resolved tickets close after a while.
 	before := now.Add(-AutoCloseAfter)
 	closed, err := q.CloseResolvedTickets(ctx, &before)
@@ -633,6 +646,12 @@ func (s *Service) checkOne(ctx context.Context, t store.Ticket, now time.Time) e
 		owners, err := s.owners(ctx, q, t)
 		if err != nil {
 			return err
+		}
+		// Automation: "a ticket is about to miss its target" (once per ticket).
+		if s.events != nil {
+			if err := s.events.Automate(ctx, tx, event.Event{Kind: event.TicketSLA, OrganizationID: t.OrganizationID, TicketID: t.ID}); err != nil {
+				return err
+			}
 		}
 		if warn {
 			if err := q.MarkSLAWarned(ctx, t.ID); err != nil {

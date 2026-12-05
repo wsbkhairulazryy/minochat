@@ -46,6 +46,11 @@ const (
 	AutomationCreated    = "automation.rule_created"
 	AutomationUpdated    = "automation.rule_updated"
 	AutomationDeleted    = "automation.rule_deleted"
+	FlowCreated          = "flow.created"
+	FlowUpdated          = "flow.updated"
+	FlowDeleted          = "flow.deleted"
+	ProcessSaved         = "process.saved"
+	ProcessDeleted       = "process.deleted"
 	RoutingUpdated       = "routing.updated"
 	SavedReplyChanged    = "saved_reply.changed"
 	SavedReplyDeleted    = "saved_reply.deleted"
@@ -91,6 +96,11 @@ var Labels = map[string]string{
 	AutomationCreated:    "Created an automation rule",
 	AutomationUpdated:    "Changed an automation rule",
 	AutomationDeleted:    "Deleted an automation rule",
+	FlowCreated:          "Created a chat menu",
+	FlowUpdated:          "Changed a chat menu",
+	FlowDeleted:          "Deleted a chat menu",
+	ProcessSaved:         "Saved a ticket process",
+	ProcessDeleted:       "Deleted a ticket process",
 	RoutingUpdated:       "Changed automatic assignment",
 	SavedReplyChanged:    "Saved a reply",
 	SavedReplyDeleted:    "Deleted a saved reply",

@@ -12,6 +12,7 @@ const (
 	CustomerSilent      = "customer_silent"      // no reply from the customer for N hours (timer)
 	ConversationClosed  = "conversation_closed"  // a person closed it
 	TicketCreated       = "ticket_created"
+	TicketSLA           = "ticket_sla"
 	RatingReceived      = "rating_received"
 )
 

@@ -68,6 +68,8 @@
     var t = e.detail.target;
     if (t && t.matches && t.matches("[data-scroll-bottom]")) {
       if (t.dataset.wasAtBottom !== "0") t.scrollTop = t.scrollHeight;
+    } else if (t && !t.isConnected) {
+      scrollToBottom(); // replaced outright (outerHTML): look at the new page
     } else if (t && t.querySelectorAll) {
       scrollToBottom(t);
     }

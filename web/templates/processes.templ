@@ -1,0 +1,352 @@
+package templates
+
+import "strings"
+
+// ProcessStageView is one stage on a ticket.
+type ProcessStageView struct {
+	Name     string
+	Approval bool
+	State    string // done, current, next
+}
+
+// ChecklistItemView is one checklist item of the current stage.
+type ChecklistItemView struct {
+	Index int
+	Text  string
+	Done  bool
+}
+
+// TicketProcessView is the process panel of a ticket.
+type TicketProcessView struct {
+	Number     string
+	Name       string
+	Stages     []ProcessStageView
+	Current    string
+	StageNo    int
+	StageCount int
+	Due        SLALabel
+	Checklist  []ChecklistItemView
+	AllTicked  bool
+	Approval   string // "", pending, rejected
+	NeedsOK    bool   // the current stage needs approval
+	CanApprove bool
+	Requester  string // who asked for approval, or who sent it back
+	Finished   bool   // resolved or closed
+	Error      string
+}
+
+// TicketProcessPanel shows the stages, the checklist and the approval.
+templ TicketProcessPanel(p TicketProcessView) {
+	<section id="ticket-process" class="card space-y-4 p-6" aria-labelledby="process-heading">
+		<div class="flex flex-wrap items-baseline justify-between gap-2">
+			<h2 id="process-heading" class="font-emphasis">{ p.Name }</h2>
+			if !p.Finished {
+				<p class="text-caption text-stone-gray tabular-nums">Stage { itoa(p.StageNo) } of { itoa(p.StageCount) }</p>
+			}
+		</div>
+		<ol class="flex flex-wrap gap-x-1 gap-y-2 text-caption" aria-label="Stages">
+			for i, s := range p.Stages {
+				<li class="flex items-center gap-1">
+					if i > 0 {
+						<span class="text-stone-gray" aria-hidden="true">→</span>
+					}
+					<span
+						class={ "inline-flex items-center gap-1 rounded-full border px-2.5 py-1",
+							templ.KV("border-midnight-wine bg-midnight-wine font-emphasis text-paper-white", s.State == "current"),
+							templ.KV("border-soft-mist bg-paper-white text-ink-charcoal", s.State == "done"),
+							templ.KV("border-dashed border-soft-mist text-stone-gray", s.State == "next") }
+						if s.State == "current" {
+							aria-current="step"
+						}
+					>
+						if s.State == "done" {
+							<span aria-hidden="true">✓</span>
+							<span class="sr-only">Done:</span>
+						}
+						{ s.Name }
+						if s.Approval && !mentionsApproval(s.Name) {
+							<span class="sr-only">(needs approval)</span>
+							<span aria-hidden="true" title="Needs approval">· approval</span>
+						}
+					</span>
+				</li>
+			}
+		</ol>
+		if p.Finished {
+			<p class="text-body-sm text-stone-gray">The ticket is solved; the stages are kept as a record.</p>
+		} else {
+			<div class="rounded-lg border border-soft-mist bg-paper-white p-4">
+				<div class="flex flex-wrap items-baseline justify-between gap-2">
+					<h3 class="font-emphasis">Now: { p.Current }</h3>
+					if p.Due.Text != "" {
+						<p class="text-body-sm">@slaText(p.Due)</p>
+					}
+				</div>
+				if p.Error != "" {
+					<p class="error" role="alert">{ p.Error }</p>
+				}
+				if len(p.Checklist) > 0 {
+					<ul class="mt-3 space-y-1" role="list" aria-label="Checklist">
+						for _, c := range p.Checklist {
+							<li>
+								<form
+									method="post"
+									action={ templ.SafeURL("/tickets/" + p.Number + "/checklist") }
+									hx-post={ "/tickets/" + p.Number + "/checklist" }
+									hx-target="#ticket-process"
+									hx-select="#ticket-process"
+									hx-swap="outerHTML focus-scroll:false"
+								>
+									<input type="hidden" name="item" value={ itoa(c.Index) }/>
+									if c.Done {
+										<input type="hidden" name="done" value="0"/>
+									} else {
+										<input type="hidden" name="done" value="1"/>
+									}
+									<button
+										type="submit"
+										class="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-body-sm hover:bg-warm-parchment disabled:cursor-not-allowed"
+										role="checkbox"
+										aria-checked={ boolStr(c.Done) }
+										disabled?={ p.Approval == "pending" }
+									>
+										<span class={ "flex h-5 w-5 shrink-0 items-center justify-center rounded border", templ.KV("border-midnight-wine bg-midnight-wine text-paper-white", c.Done), templ.KV("border-stone-gray/60 bg-paper-white", !c.Done) } aria-hidden="true">
+											if c.Done {
+												✓
+											}
+										</span>
+										<span class={ templ.KV("text-stone-gray line-through", c.Done) }>{ c.Text }</span>
+									</button>
+								</form>
+							</li>
+						}
+					</ul>
+				}
+				switch p.Approval {
+					case "pending":
+						<div class="mt-4 rounded-lg border border-royal-violet/40 bg-lilac-mist/40 p-3 text-body-sm" role="status">
+							<p><span class="font-emphasis">Waiting for approval.</span> { p.Requester } asked a supervisor to approve this stage.</p>
+						</div>
+						if p.CanApprove {
+							<div class="mt-3 space-y-3">
+								<form method="post" action={ templ.SafeURL("/tickets/" + p.Number + "/stage/approve") }>
+									<button type="submit" class="btn btn-primary w-full">Approve and move on</button>
+								</form>
+								<form method="post" action={ templ.SafeURL("/tickets/" + p.Number + "/stage/send-back") } class="space-y-2" novalidate>
+									<label for="send-back-reason" class="label">Or send it back</label>
+									<textarea id="send-back-reason" name="reason" rows="2" maxlength="1000" class="input h-auto py-2" placeholder="What needs to change?"></textarea>
+									<button type="submit" class="btn btn-ghost w-full border border-soft-mist">Send back</button>
+								</form>
+							</div>
+						}
+					default:
+						if p.Approval == "rejected" {
+							<p class="mt-3 rounded-lg border border-danger/30 bg-danger/5 p-3 text-body-sm" role="status">
+								<span class="font-emphasis text-danger">Sent back</span> by { p.Requester }. See why in the activity, fix it and ask again.
+							</p>
+						}
+						<form method="post" action={ templ.SafeURL("/tickets/" + p.Number + "/stage/complete") } class="mt-4">
+							<button type="submit" class="btn btn-primary w-full" disabled?={ !p.AllTicked } aria-describedby="stage-hint">
+								if p.NeedsOK {
+									Ask for approval
+								} else if p.StageNo == p.StageCount {
+									Complete and solve the ticket
+								} else {
+									Complete this stage
+								}
+							</button>
+							<p id="stage-hint" class="hint">
+								if !p.AllTicked {
+									Tick every item first.
+								} else if p.NeedsOK {
+									A supervisor or admin approves it before the ticket moves on.
+								} else if p.StageNo == p.StageCount {
+									The customer is told it's solved.
+								} else {
+									Moves the ticket to the next stage.
+								}
+							</p>
+						</form>
+				}
+			</div>
+		}
+	</section>
+}
+
+func boolStr(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+// ProcessRow is one process in the settings list.
+type ProcessRow struct {
+	ID       string
+	Name     string
+	Category string
+	Stages   string // "Check request → Approval → Refund"
+}
+
+templ processList(rows []ProcessRow, canAdd bool) {
+	<section class="card space-y-5 p-6" aria-labelledby="processes-heading">
+		<div class="flex flex-wrap items-start justify-between gap-4">
+			<div class="max-w-xl">
+				<h2 id="processes-heading" class="text-label font-emphasis">Processes</h2>
+				<p class="mt-1 text-body-sm text-stone-gray">
+					Stages that tickets of a category go through, with checklists, targets and supervisor approval. For example, refunds: check the request, a supervisor approves, then the refund is made.
+				</p>
+			</div>
+			if canAdd {
+				<a href="/settings/tickets/processes/new" class="btn btn-secondary">Add a process</a>
+			}
+		</div>
+		if len(rows) == 0 {
+			if canAdd {
+				<p class="rounded-lg border border-dashed border-soft-mist px-4 py-6 text-center text-body-sm text-stone-gray">
+					No processes yet. <a href="/settings/tickets/processes/new?template=refund" class="link">Start from a refund process</a>
+				</p>
+			} else {
+				<p class="text-body-sm text-stone-gray">Add a category first; each process belongs to one.</p>
+			}
+		} else {
+			<ul class="divide-y divide-soft-mist border-y border-soft-mist" role="list">
+				for _, p := range rows {
+					<li class="py-3">
+						<div class="flex flex-wrap items-baseline justify-between gap-2">
+							<a href={ templ.SafeURL("/settings/tickets/processes/" + p.ID) } class="font-emphasis hover:underline">{ p.Name }</a>
+							<span class="text-caption text-stone-gray">For { p.Category } tickets</span>
+						</div>
+						<p class="mt-1 text-body-sm text-stone-gray">{ p.Stages }</p>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+// ProcessStageLine is one stage in the editor.
+type ProcessStageLine struct {
+	ID        string
+	Name      string
+	Approval  bool
+	Hours     string
+	Checklist string // one item per line
+}
+
+// ProcessEditorView is the process editor.
+type ProcessEditorView struct {
+	ID         string
+	Form       Form // name, category
+	Categories []Option
+	Stages     []ProcessStageLine
+	CanAdd     bool
+}
+
+func processAction(id string) string {
+	if id == "" {
+		return "/settings/tickets/processes"
+	}
+	return "/settings/tickets/processes/" + id
+}
+
+func processRefresh() templ.Attributes {
+	return templ.Attributes{
+		"hx-post":    "/settings/tickets/processes/editor",
+		"hx-target":  "#process-editor",
+		"hx-select":  "#process-editor",
+		"hx-swap":    "outerHTML show:none focus-scroll:false",
+		"hx-include": "#process-editor",
+	}
+}
+
+templ ProcessEditorPage(v ProcessEditorView) {
+	@AppLayout("Ticket process", NavSettings) {
+		@BackLink("/settings/tickets", "Ticket settings")
+		if v.ID == "" {
+			@PageHeader("New process", "")
+		} else {
+			@PageHeader(v.Form.Value("name"), "")
+		}
+		<form id="process-editor" method="post" action={ templ.SafeURL(processAction(v.ID)) } class="max-w-3xl space-y-6" novalidate hx-disinherit="*">
+			@defaultSubmit()
+			<input type="hidden" name="id" value={ v.ID }/>
+			@FormError(v.Form)
+			<section class="card space-y-5 p-6">
+				@Field(v.Form, FieldOpts{Name: "name", Label: "Name", Required: true, MaxLength: 60, Autocomplete: "off", Hint: "Like Refund or Warranty claim."})
+				@selectField(v.Form, "category", "For tickets in", v.Categories, "Choose a category")
+				<p class="hint mt-0">New tickets in this category follow it, and so do open tickets moved into it. Changing the process later doesn't change tickets already on their way.</p>
+			</section>
+			<section class="space-y-3" aria-labelledby="stages-heading">
+				<div>
+					<h2 id="stages-heading" class="text-label font-emphasis">Stages</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">In order. Completing the last stage solves the ticket and tells the customer.</p>
+				</div>
+				if v.Form.Err("stages") != "" {
+					<p class="error" role="alert">{ v.Form.Err("stages") }</p>
+				}
+				<ol class="space-y-3" role="list">
+					for i, s := range v.Stages {
+						<li class="card space-y-4 p-4 sm:p-5">
+							<input type="hidden" name="stage_id" value={ s.ID }/>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<h3 class="font-emphasis">Stage { itoa(i + 1) }</h3>
+								<div class="flex items-center gap-1">
+									if i > 0 {
+										<button type="submit" formaction="/settings/tickets/processes/editor" name="do" value={ "up:" + itoa(i) } class="btn btn-ghost h-9 px-2" aria-label={ "Move stage " + itoa(i+1) + " up" } { processRefresh()... }>↑</button>
+									}
+									if i < len(v.Stages)-1 {
+										<button type="submit" formaction="/settings/tickets/processes/editor" name="do" value={ "down:" + itoa(i) } class="btn btn-ghost h-9 px-2" aria-label={ "Move stage " + itoa(i+1) + " down" } { processRefresh()... }>↓</button>
+									}
+									if len(v.Stages) > 1 {
+										<button type="submit" formaction="/settings/tickets/processes/editor" name="do" value={ "del:" + itoa(i) } class="btn btn-ghost h-9 text-body-sm" aria-label={ "Remove stage " + itoa(i+1) } { processRefresh()... }>Remove</button>
+									}
+								</div>
+							</div>
+							<div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+								<div>
+									<label class="label" for={ "stage-name-" + itoa(i) }>Name</label>
+									<input id={ "stage-name-" + itoa(i) } name="stage_name" class="input" maxlength="60" autocomplete="off" value={ s.Name } placeholder="Check the request"/>
+								</div>
+								<div>
+									<label class="label" for={ "stage-hours-" + itoa(i) }>Target (hours)</label>
+									<input id={ "stage-hours-" + itoa(i) } name="stage_hours" class="input" type="number" min="0" max="720" step="0.5" value={ s.Hours } placeholder="None"/>
+								</div>
+							</div>
+							<div>
+								<label class="label" for={ "stage-approval-" + itoa(i) }>Before moving on</label>
+								<select id={ "stage-approval-" + itoa(i) } name="stage_approval" class="input">
+									<option value="0" selected?={ !s.Approval }>The person working on it completes it</option>
+									<option value="1" selected?={ s.Approval }>A supervisor or admin approves it</option>
+								</select>
+							</div>
+							<div>
+								<label class="label" for={ "stage-list-" + itoa(i) }>Checklist <span class="font-normal text-stone-gray">(optional, one item per line)</span></label>
+								<textarea id={ "stage-list-" + itoa(i) } name="stage_checklist" rows="3" class="input h-auto py-2" placeholder="Order number confirmed">{ s.Checklist }</textarea>
+							</div>
+						</li>
+					}
+				</ol>
+				if v.CanAdd {
+					<button type="submit" formaction="/settings/tickets/processes/editor" name="do" value="add" class="btn btn-secondary" { processRefresh()... }>Add stage</button>
+				}
+			</section>
+			<button type="submit" class="btn btn-primary">
+				if v.ID == "" {
+					Save process
+				} else {
+					Save changes
+				}
+			</button>
+		</form>
+		if v.ID != "" {
+			<form method="post" action={ templ.SafeURL("/settings/tickets/processes/" + v.ID + "/delete") } class="mt-6 max-w-3xl" hx-confirm={ "Delete the “" + v.Form.Value("name") + "” process? Tickets already following it carry on." }>
+				<button type="submit" class="btn btn-ghost border border-soft-mist text-danger">Delete process</button>
+			</form>
+		}
+	}
+}
+
+func mentionsApproval(name string) bool {
+	return strings.Contains(strings.ToLower(name), "approv")
+}

@@ -120,6 +120,11 @@ func (s *Server) widgetThread(r *http.Request, token string) (templates.WidgetTh
 		v.AskRating = !rated
 	}
 	v.Messages = messageViews(r.WithContext(context.WithValue(r.Context(), orgKey{}, o)), th.Messages, "You", true, o.Name)
+	if n := len(th.Messages); n > 0 && !v.Closed && th.Conversation.FlowID != nil {
+		if last := th.Messages[n-1]; last.Sender == store.MessageSenderBot && len(last.Options) > 0 {
+			v.Choices = last.Options
+		}
+	}
 	return v, nil
 }
 

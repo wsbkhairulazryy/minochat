@@ -6,6 +6,7 @@ package automation
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,7 @@ var Triggers = []Trigger{
 	{Key: event.ConversationClosed, Label: "A conversation is closed"},
 	{Key: event.RatingReceived, Label: "A customer rates a conversation"},
 	{Key: event.TicketCreated, Label: "A ticket is opened", Ticket: true},
+	{Key: event.TicketSLA, Label: "A ticket is about to miss its target", Ticket: true},
 }
 
 // TriggerByKey finds a trigger.
@@ -104,6 +106,8 @@ const (
 	KindText     = "text"
 	KindWho      = "who"
 	KindNone     = "none"
+	KindURL      = "url"
+	KindFlow     = "flow"
 )
 
 // Field describes an "if" subject.
@@ -197,11 +201,15 @@ var Actions = []ActionType{
 	{Key: "create_ticket", Label: "Open a ticket with priority", Kind: KindPriority},
 	{Key: "notify", Label: "Notify", Kind: KindWho},
 	{Key: "stop_ai", Label: "Hand over from the AI assistant to a person", Kind: KindNone},
+	{Key: "hand_back_ai", Label: "Give back to the AI assistant", Kind: KindNone},
+	{Key: "start_flow", Label: "Start the chat menu", Kind: KindFlow},
+	{Key: "webhook", Label: "Send to another system (webhook)", Kind: KindURL},
 	{Key: "close", Label: "Close the conversation", Kind: KindNone},
 	{Key: "ticket_priority", Label: "Set ticket priority", Kind: KindPriority, Ticket: true},
 	{Key: "ticket_team", Label: "Set ticket team", Kind: KindTeam, Ticket: true},
 	{Key: "ticket_assign", Label: "Assign ticket to", Kind: KindUser, Ticket: true},
 	{Key: "notify", Label: "Notify", Kind: KindWho, Ticket: true},
+	{Key: "webhook", Label: "Send to another system (webhook)", Kind: KindURL, Ticket: true},
 }
 
 // ActionsFor lists the actions that make sense for a trigger.
@@ -243,6 +251,9 @@ type Refs struct {
 	Users      map[uuid.UUID]string
 	Categories map[uuid.UUID]string
 	Replies    map[uuid.UUID]string // shortcut
+	Flows      map[uuid.UUID]string
+	// HTTPSOnly: webhooks must use https (production).
+	HTTPSOnly bool
 }
 
 // Keywords splits "refund, pulang duit" into its parts.
@@ -375,12 +386,24 @@ func (r *Rule) Validate(refs Refs) error {
 			bad = !(a.Value == "supervisors" || a.Value == "assignee" || a.Value == "team" || checkID(a.Value, refs.Users, false))
 		case KindNone:
 			a.Value = ""
+		case KindFlow:
+			bad = !checkID(a.Value, refs.Flows, false)
+		case KindURL:
+			bad = !validURL(a.Value, refs.HTTPSOnly)
 		}
 		if bad {
 			return &auth.FieldError{Field: "actions", Message: fmt.Sprintf("Action %d (%s) needs a value.", i+1, at.Label)}
 		}
 	}
 	return nil
+}
+
+func validURL(v string, httpsOnly bool) bool {
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" || len(v) > 500 || u.User != nil {
+		return false
+	}
+	return u.Scheme == "https" || (u.Scheme == "http" && !httpsOnly)
 }
 
 func validPriority(p string) bool {
@@ -464,6 +487,13 @@ func (refs Refs) valueLabel(kind, v string) string {
 		return name(refs.Categories)
 	case KindReply:
 		return "/" + name(refs.Replies)
+	case KindFlow:
+		return "“" + name(refs.Flows) + "”"
+	case KindURL:
+		if u, err := url.Parse(v); err == nil {
+			return u.Host
+		}
+		return v
 	case KindLabel:
 		return "“" + v + "”"
 	case KindText:

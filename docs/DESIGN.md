@@ -130,6 +130,13 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
 - Labels: customer labels are outlined (`border-soft-mist bg-paper-white`),
   conversation labels are lilac (`bg-lilac-mist`), both small rounded text,
   never coloured by meaning. The inbox list shows up to three.
+- Choices a customer can tap (chat menus) are lilac secondary buttons under
+  the latest message, at least 44px tall, wrapping onto new lines.
+- Process stages are pills joined by arrows: the current one wine-filled
+  with `aria-current="step"`, done ones outlined with ✓, later ones dashed.
+  Checklist items are full-width rows with `role="checkbox"` buttons.
+- Server-redrawn editors start with a hidden default Save button, so Enter
+  in a text box saves instead of pressing the first button (often Remove).
 - Editors that build a list of lines (automation rules) redraw the form on
   the server when a dropdown changes; each line is a bordered box with its
   Remove button on the right (below on phones), and every select has a

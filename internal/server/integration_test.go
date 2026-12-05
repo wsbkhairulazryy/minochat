@@ -32,6 +32,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/automation"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/flow"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
@@ -207,6 +208,7 @@ func newEnv(t *testing.T) *env {
 	convs.SetNotifier(notes)
 	tickets := ticket.NewService(pool, hub, notes, convs, log, clk.now)
 	auto := automation.NewService(pool, convs, tickets, notes, log, clk.now)
+	auto.Configure("http://minochat.test", false, true)
 	priv := privacy.NewService(pool, files, log, clk.now)
 	watcher := monitor.NewWatcher(pool, notes, log, 26*time.Hour)
 	jobs.BotDelay = 100 * time.Millisecond
@@ -241,6 +243,7 @@ func newEnv(t *testing.T) *env {
 		Teams:         team.NewService(pool),
 		Tickets:       tickets,
 		Automation:    auto,
+		Flows:         flow.NewService(pool),
 		Privacy:       priv,
 		Watcher:       watcher,
 		Metrics:       monitor.NewMetrics(pool),

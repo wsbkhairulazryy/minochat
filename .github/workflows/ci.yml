@@ -49,7 +49,7 @@ jobs:
       - name: Migrations apply and roll back
         run: |
           go run ./cmd/app migrate up
-          for i in $(seq 11); do go run ./cmd/app migrate down; done
+          for i in $(seq 12); do go run ./cmd/app migrate down; done
           go run ./cmd/app migrate up
 
       - name: Build

@@ -28,6 +28,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/automation"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/flow"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
@@ -192,6 +193,7 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 	a.notify = notify.NewService(a.hub, nil, cfg.BaseURL)
 	a.tickets = ticket.NewService(pool, a.hub, a.notify, a.convs, log, nil)
 	a.auto = automation.NewService(pool, a.convs, a.tickets, a.notify, log, nil)
+	a.auto.Configure(cfg.BaseURL, cfg.IsProduction(), !cfg.IsProduction())
 	a.privacy = privacy.NewService(pool, a.files, log, nil)
 	a.watcher = monitor.NewWatcher(pool, a.notify, log, cfg.BackupMaxAge)
 
@@ -273,6 +275,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Teams:         team.NewService(a.pool),
 		Tickets:       a.tickets,
 		Automation:    a.auto,
+		Flows:         flow.NewService(a.pool),
 		Privacy:       a.privacy,
 		Watcher:       a.watcher,
 		Metrics:       monitor.NewMetrics(a.pool),

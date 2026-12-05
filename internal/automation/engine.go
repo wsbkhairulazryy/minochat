@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,10 @@ type Service struct {
 	notify  *notify.Service
 	log     *slog.Logger
 	now     func() time.Time
+	http    *http.Client
+	baseURL string
+	// httpsOnly: webhooks must use https (production).
+	httpsOnly bool
 }
 
 // NewService creates a Service. now may be nil.
@@ -41,7 +46,15 @@ func NewService(pool *pgxpool.Pool, convs *conversation.Service, tickets *ticket
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{pool: pool, convs: convs, tickets: tickets, notify: n, log: log, now: now}
+	return &Service{pool: pool, convs: convs, tickets: tickets, notify: n, log: log, now: now, http: webhookClient(false)}
+}
+
+// Configure sets the site address (for links in webhooks) and whether
+// webhooks may reach private addresses (development and tests only).
+func (s *Service) Configure(baseURL string, production, allowPrivate bool) {
+	s.baseURL = strings.TrimRight(baseURL, "/")
+	s.httpsOnly = production
+	s.http = webhookClient(allowPrivate && !production)
 }
 
 // ---- storing ------------------------------------------------------------------------
@@ -58,7 +71,8 @@ func FromStore(r store.AutomationRule) Rule {
 // Refs loads the company's teams, people, categories and saved replies.
 func (s *Service) Refs(ctx context.Context, orgID uuid.UUID) (Refs, error) {
 	q := store.New(s.pool)
-	refs := Refs{Teams: map[uuid.UUID]string{}, Users: map[uuid.UUID]string{}, Categories: map[uuid.UUID]string{}, Replies: map[uuid.UUID]string{}}
+	refs := Refs{Teams: map[uuid.UUID]string{}, Users: map[uuid.UUID]string{}, Categories: map[uuid.UUID]string{},
+		Replies: map[uuid.UUID]string{}, Flows: map[uuid.UUID]string{}, HTTPSOnly: s.httpsOnly}
 	teams, err := q.ListTeams(ctx, orgID)
 	if err != nil {
 		return refs, err
@@ -88,6 +102,13 @@ func (s *Service) Refs(ctx context.Context, orgID uuid.UUID) (Refs, error) {
 	}
 	for _, r := range replies {
 		refs.Replies[r.ID] = r.Shortcut
+	}
+	flows, err := q.ListChatFlows(ctx, orgID)
+	if err != nil {
+		return refs, err
+	}
+	for _, f := range flows {
+		refs.Flows[f.ID] = f.Name
 	}
 	return refs, nil
 }
@@ -504,6 +525,8 @@ func friendly(err error) string {
 	switch {
 	case errors.Is(err, conversation.ErrCantReach):
 		return "the customer can't be messaged now (WhatsApp's 24-hour window has closed)"
+	case errors.Is(err, conversation.ErrBotUnavailable):
+		return "the AI assistant isn't on for this channel"
 	case errors.Is(err, conversation.ErrNotFound), errors.Is(err, ticket.ErrNotFound):
 		return "not found"
 	}
@@ -578,6 +601,18 @@ func (s *Service) act(ctx context.Context, r Rule, f facts, a Action) (string, e
 			Priority: store.TicketPriority(a.Value), ConversationID: &f.conv.ID, TeamID: f.conv.TeamID,
 		})
 		return fmt.Sprintf("Ticket #%d opened", t.Number), err
+	case "start_flow":
+		if err := needConv(); err != nil {
+			return at.Label, err
+		}
+		return "Chat menu started", s.convs.AutoStartFlow(ctx, orgID, f.conv.ID, id, r.Name)
+	case "hand_back_ai":
+		if err := needConv(); err != nil {
+			return at.Label, err
+		}
+		return "Given back to the AI assistant", s.convs.AutoHandBack(ctx, orgID, f.conv.ID, r.Name)
+	case "webhook":
+		return "Sent to " + refsHost(a.Value), s.callWebhook(ctx, r, f, a.Value)
 	case "stop_ai":
 		if err := needConv(); err != nil {
 			return at.Label, err
@@ -714,3 +749,5 @@ func (s *Service) Test(ctx context.Context, orgID uuid.UUID, r Rule) ([]TestResu
 	}
 	return out, nil
 }
+
+func refsHost(v string) string { return Refs{}.valueLabel(KindURL, v) }

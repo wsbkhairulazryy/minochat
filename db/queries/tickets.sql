@@ -49,6 +49,7 @@ WHERE t.organization_id = sqlc.arg(organization_id)
         WHEN 'breached' THEN t.status IN ('open', 'pending')
              AND (t.first_response_breached_at IS NOT NULL OR t.resolution_breached_at IS NOT NULL)
         WHEN 'done' THEN t.status IN ('resolved', 'closed')
+        WHEN 'approvals' THEN t.approval = 'pending' AND t.status IN ('open', 'pending')
         ELSE t.status IN ('open', 'pending')
       END
   AND (sqlc.arg(search)::text = ''
@@ -63,7 +64,8 @@ SELECT count(*) FILTER (WHERE assignee_id = sqlc.arg(user_id)::uuid AND status I
        count(*) FILTER (WHERE assignee_id IS NULL AND status IN ('open', 'pending'))                AS unassigned,
        count(*) FILTER (WHERE status IN ('open', 'pending'))                                       AS open,
        count(*) FILTER (WHERE status IN ('open', 'pending')
-                        AND (first_response_breached_at IS NOT NULL OR resolution_breached_at IS NOT NULL)) AS breached
+                        AND (first_response_breached_at IS NOT NULL OR resolution_breached_at IS NOT NULL)) AS breached,
+       count(*) FILTER (WHERE approval = 'pending' AND status IN ('open', 'pending'))              AS approvals
 FROM tickets
 WHERE organization_id = sqlc.arg(organization_id);
 
@@ -206,3 +208,6 @@ WHERE organization_id = $1 AND status = 'active' AND role IN ('admin', 'supervis
 SELECT u.* FROM users u
 JOIN team_members m ON m.user_id = u.id
 WHERE m.team_id = $1 AND u.status = 'active';
+
+-- name: GetTicketCategory :one
+SELECT * FROM ticket_categories WHERE id = $1 AND organization_id = $2;

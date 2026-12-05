@@ -24,6 +24,8 @@ type WidgetThreadView struct {
 	// AskRating shows 1–5 buttons after a closed conversation's survey.
 	AskRating bool
 	Base      string
+	// Choices: buttons for the chat menu's latest question.
+	Choices []string
 }
 
 templ WidgetPage(v WidgetView) {
@@ -121,6 +123,16 @@ templ WidgetThread(v WidgetThreadView) {
 	if len(v.Messages) > 0 {
 		<div class="mt-3">
 			@Thread(v.Messages, true)
+		</div>
+	}
+	if len(v.Choices) > 0 {
+		<div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Choose an answer">
+			for _, c := range v.Choices {
+				<form hx-post={ v.Base + "/messages" } hx-target="#wthread" hx-swap="innerHTML">
+					<input type="hidden" name="body" value={ c }/>
+					<button type="submit" class="btn btn-secondary h-auto min-h-11 whitespace-normal py-2 text-left text-body-sm">{ c }</button>
+				</form>
+			}
 		</div>
 	}
 	if v.AskRating {

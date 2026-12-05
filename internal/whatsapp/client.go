@@ -164,6 +164,34 @@ func (c Client) SendText(ctx context.Context, to, body string) (string, error) {
 	})
 }
 
+// SendChoices sends a message with reply buttons (up to 3 short choices)
+// or a list (up to 10). The customer's pick comes back as its title.
+func (c Client) SendChoices(ctx context.Context, to, body string, choices []string) (string, error) {
+	if r := []rune(body); len(r) > 1024 {
+		body = string(r[:1021]) + "..."
+	}
+	buttons := len(choices) <= 3
+	for _, ch := range choices {
+		buttons = buttons && len([]rune(ch)) <= 20
+	}
+	var interactive map[string]any
+	if buttons {
+		var bs []map[string]any
+		for i, ch := range choices {
+			bs = append(bs, map[string]any{"type": "reply", "reply": map[string]any{"id": fmt.Sprintf("opt-%d", i+1), "title": ch}})
+		}
+		interactive = map[string]any{"type": "button", "body": map[string]any{"text": body}, "action": map[string]any{"buttons": bs}}
+	} else {
+		var rows []map[string]any
+		for i, ch := range choices {
+			rows = append(rows, map[string]any{"id": fmt.Sprintf("opt-%d", i+1), "title": ch})
+		}
+		interactive = map[string]any{"type": "list", "body": map[string]any{"text": body},
+			"action": map[string]any{"button": "Choose · Pilih", "sections": []map[string]any{{"title": "Options", "rows": rows}}}}
+	}
+	return c.send(ctx, map[string]any{"to": to, "type": "interactive", "interactive": interactive})
+}
+
 // TemplateSend is a template message with values for its {{1}}, {{2}}...
 type TemplateSend struct {
 	Name     string   `json:"name"`
