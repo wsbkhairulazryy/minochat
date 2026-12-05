@@ -111,7 +111,7 @@ func (s *Server) inboxView(r *http.Request, view string, selected *uuid.UUID) (t
 			ID: c.ID.String(), Name: conversation.DisplayName(c.ContactName, c.ContactID),
 			Preview: c.LastMessagePreview, When: shortTime(r, c.LastMessageAt),
 			Assignee: c.AssigneeName, Channel: channelLabel(c.Channel),
-			Selected: selected != nil && *selected == c.ID, Team: c.TeamName,
+			Selected: selected != nil && *selected == c.ID, Team: c.TeamName, Labels: c.Labels,
 		}
 		if c.WaitingSince != nil && c.Status == store.ConversationStatusOpen {
 			row.Waiting, row.WaitingFor = true, waitedFor(*c.WaitingSince)
@@ -206,10 +206,16 @@ func (s *Server) conversationView(r *http.Request, id uuid.UUID) (templates.Conv
 		BotName:         firstNonEmpty(currentOrg(ctx).AiName, "Assistant"),
 		IsMine:          c.AssigneeID != nil && *c.AssigneeID == u.ID,
 		ContactForm:     templates.Form{Values: map[string]string{"name": c.ContactName, "email": c.ContactEmail}},
+		Labels:          c.Labels,
+		LabelsForm:      templates.Form{Values: map[string]string{"conv_labels": strings.Join(c.Labels, ", ")}},
 		TeamName:        c.TeamName,
 		Summary:         c.Summary,
 		ContactName:     c.ContactName,
 		CanHandBack:     s.Conversations.CanHandBack(ctx, currentOrg(ctx), c),
+	}
+	if ct, err := s.Queries.GetContact(ctx, store.GetContactParams{ID: c.ContactID, OrganizationID: u.OrganizationID}); err == nil {
+		v.ContactLabels = ct.Labels
+		v.ContactForm.Values["labels"] = strings.Join(ct.Labels, ", ")
 	}
 	if c.TeamID != nil {
 		v.TeamID = c.TeamID.String()
@@ -557,7 +563,7 @@ func (s *Server) handleContact(w http.ResponseWriter, r *http.Request) {
 	if c.Email != nil {
 		email = *c.Email
 	}
-	s.renderContact(w, r, http.StatusOK, c, templates.Form{Values: map[string]string{"name": c.Name, "email": email}})
+	s.renderContact(w, r, http.StatusOK, c, templates.Form{Values: map[string]string{"name": c.Name, "email": email, "labels": strings.Join(c.Labels, ", ")}})
 }
 
 func (s *Server) handleContactUpdate(w http.ResponseWriter, r *http.Request) {
@@ -566,9 +572,12 @@ func (s *Server) handleContactUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f := formFrom(r, "name", "email")
+	f := formFrom(r, "name", "email", "labels")
 	back := safeNext(r.PostFormValue("back"))
 	_, err := s.Conversations.UpdateContact(ctx, currentUser(ctx), c.ID, f.Value("name"), f.Value("email"))
+	if _, ok := r.PostForm["labels"]; ok && err == nil {
+		err = s.Conversations.SetContactLabels(ctx, currentUser(ctx), c.ID, f.Value("labels"))
+	}
 	var fe *auth.FieldError
 	if errors.As(err, &fe) {
 		if strings.HasPrefix(back, "/inbox/") {
@@ -714,4 +723,32 @@ func sameAssignee(a, b *uuid.UUID) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+// handleConversationLabels saves the conversation's labels.
+func (s *Server) handleConversationLabels(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, ok := s.convID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.Conversations.Get(ctx, currentUser(ctx), id); err != nil {
+		s.renderError(w, r, http.StatusNotFound, "Conversation not found", "It may have been deleted.")
+		return
+	}
+	err := s.Conversations.SetLabels(ctx, currentUser(ctx), id, r.PostFormValue("conv_labels"))
+	var fe *auth.FieldError
+	switch {
+	case errors.As(err, &fe):
+		s.flash(ctx, "Labels not saved: "+fe.Message)
+	case errors.Is(err, conversation.ErrNotFound):
+		s.renderError(w, r, http.StatusNotFound, "Conversation not found", "It may have been deleted.")
+		return
+	case err != nil:
+		s.serverError(w, r, err)
+		return
+	default:
+		s.flash(ctx, "Labels saved.")
+	}
+	s.redirect(w, r, inboxURL(r, id))
 }

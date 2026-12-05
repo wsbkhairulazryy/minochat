@@ -23,6 +23,7 @@ type ConvRow struct {
 	Bot        bool   // the AI assistant is answering
 	HandedOver string // why the assistant handed over, while waiting
 	Team       string
+	Labels     []string
 }
 
 // MessageView is one message in a thread.
@@ -110,6 +111,11 @@ type ConversationView struct {
 	ContactName string
 	// The contact's tickets.
 	Tickets []TicketLink
+	// Labels on this conversation and on the customer.
+	Labels        []string
+	LabelsText    string
+	ContactLabels []string
+	LabelsForm    Form
 }
 
 // TicketLink is a ticket shown beside a conversation.
@@ -241,6 +247,9 @@ templ ConversationList(v InboxView) {
 						}
 						if c.Team != "" {
 							<span class="rounded border border-soft-mist bg-paper-white px-1.5">{ c.Team }</span>
+						}
+						for _, l := range firstLabels(c.Labels) {
+							<span class="rounded bg-lilac-mist px-1.5 text-ink-charcoal">{ l }</span>
 						}
 						if c.HandedOver != "" {
 							<span>Handed over: { c.HandedOver }</span>
@@ -376,6 +385,16 @@ templ ConversationHeader(view string, c ConversationView) {
 						· <span class="font-emphasis">Closed</span>
 					}
 				</p>
+				if len(c.Labels) > 0 || len(c.ContactLabels) > 0 {
+					<ul class="mt-1 flex flex-wrap gap-1.5 text-caption" aria-label="Labels" role="list">
+						for _, l := range c.ContactLabels {
+							<li class="rounded border border-soft-mist bg-paper-white px-1.5" title="Customer label">{ l }</li>
+						}
+						for _, l := range c.Labels {
+							<li class="rounded bg-lilac-mist px-1.5">{ l }</li>
+						}
+					</ul>
+				}
 				if c.WhatsApp && !c.Closed {
 					<p class="mt-0.5 text-caption">
 						if c.WindowOpen {
@@ -868,7 +887,14 @@ templ contactPanel(c ConversationView) {
 			@FormError(c.ContactForm)
 			@Field(c.ContactForm, FieldOpts{Name: "name", Label: "Name", MaxLength: 100, Autocomplete: "off"})
 			@Field(c.ContactForm, FieldOpts{Name: "email", Label: "Email", Type: "email", Autocomplete: "off"})
+			@Field(c.ContactForm, FieldOpts{Name: "labels", Label: "Customer labels", MaxLength: 300, Autocomplete: "off", Hint: "Separate with commas, like vip, wholesale. Kept for all their conversations."})
 			<button type="submit" class="btn btn-secondary h-9">Save contact</button>
+		</form>
+		<h2 class="mt-8 font-emphasis">This conversation</h2>
+		<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/labels") } class="mt-4 space-y-4" novalidate>
+			@FormError(c.LabelsForm)
+			@Field(c.LabelsForm, FieldOpts{Name: "conv_labels", Label: "Conversation labels", MaxLength: 300, Autocomplete: "off", Hint: "Like refund or complaint. Automation rules can add them too."})
+			<button type="submit" class="btn btn-secondary h-9">Save labels</button>
 		</form>
 		<h2 class="mt-8 font-emphasis">Tickets</h2>
 		if len(c.Tickets) == 0 {
@@ -956,4 +982,12 @@ templ SummaryBox(c ConversationView, errMsg string) {
 templ SuggestResult(c ConversationView, draft, note string) {
 	@ReplyBox(c, draft)
 	@SuggestNote(note, false)
+}
+
+// firstLabels is up to three labels, for the inbox list.
+func firstLabels(l []string) []string {
+	if len(l) > 3 {
+		return l[:3]
+	}
+	return l
 }

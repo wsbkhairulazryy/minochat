@@ -26,6 +26,7 @@ import (
 
 	"github.com/wsbkhairulazryy/minochat/internal/assistant"
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/automation"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
@@ -149,6 +150,7 @@ type app struct {
 
 	notify  *notify.Service
 	tickets *ticket.Service
+	auto    *automation.Service
 	privacy *privacy.Service
 	watcher *monitor.Watcher
 }
@@ -189,6 +191,7 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 	a.bot = assistant.NewService(pool, a.kb, a.convs, log, nil)
 	a.notify = notify.NewService(a.hub, nil, cfg.BaseURL)
 	a.tickets = ticket.NewService(pool, a.hub, a.notify, a.convs, log, nil)
+	a.auto = automation.NewService(pool, a.convs, a.tickets, a.notify, log, nil)
 	a.privacy = privacy.NewService(pool, a.files, log, nil)
 	a.watcher = monitor.NewWatcher(pool, a.notify, log, cfg.BackupMaxAge)
 
@@ -198,12 +201,13 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 		From: cfg.MailFrom, FromName: cfg.MailFromName,
 	}
 	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer, Queries: store.New(pool), Conversations: a.convs,
-		Knowledge: a.kb, Assistant: a.bot, Tickets: a.tickets, Privacy: a.privacy, Watcher: a.watcher}, work); err != nil {
+		Knowledge: a.kb, Assistant: a.bot, Tickets: a.tickets, Privacy: a.privacy, Watcher: a.watcher, Automation: a.auto}, work); err != nil {
 		a.close()
 		return nil, fmt.Errorf("job client: %w", err)
 	}
 	a.convs.SetQueue(jobs.Queue{Client: a.jobs})
 	a.kb.SetQueue(jobs.Queue{Client: a.jobs})
+	a.tickets.SetEmitter(jobs.Queue{Client: a.jobs})
 	a.notify.SetOutbox(jobs.Outbox{Client: a.jobs})
 	a.convs.SetNotifier(a.notify)
 	a.limit = ratelimit.NewRedis(a.rdb)
@@ -268,6 +272,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Assistant:     a.bot,
 		Teams:         team.NewService(a.pool),
 		Tickets:       a.tickets,
+		Automation:    a.auto,
 		Privacy:       a.privacy,
 		Watcher:       a.watcher,
 		Metrics:       monitor.NewMetrics(a.pool),

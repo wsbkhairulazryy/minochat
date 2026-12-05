@@ -18,6 +18,7 @@ import (
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/event"
 	"github.com/wsbkhairulazryy/minochat/internal/notify"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
@@ -91,6 +92,7 @@ type Service struct {
 	convs  *conversation.Service
 	log    *slog.Logger
 	now    func() time.Time
+	events Emitter
 }
 
 // NewService creates a Service. now may be nil.
@@ -204,8 +206,37 @@ func checkRefs(ctx context.Context, q *store.Queries, orgID uuid.UUID, cat, team
 	return nil
 }
 
+// Emitter raises automation events.
+type Emitter interface {
+	Automate(ctx context.Context, tx pgx.Tx, ev event.Event) error
+}
+
+// SetEmitter connects automation, created after the Service.
+func (s *Service) SetEmitter(e Emitter) { s.events = e }
+
 // Create opens a ticket, from a conversation or on its own.
 func (s *Service) Create(ctx context.Context, actor store.User, in Input) (store.Ticket, error) {
+	t, err := s.create(ctx, actor.OrganizationID, &actor, in)
+	if err == nil && s.events != nil {
+		if err := s.events.Automate(ctx, nil, event.Event{Kind: event.TicketCreated, OrganizationID: t.OrganizationID, TicketID: t.ID}); err != nil {
+			s.log.Warn("ticket: queueing automation failed", "err", err)
+		}
+	}
+	return t, err
+}
+
+// CreateAuto opens a ticket for an automation rule (no person opened it).
+// It doesn't raise "ticket created", so rules can't set each other off.
+func (s *Service) CreateAuto(ctx context.Context, orgID uuid.UUID, in Input) (store.Ticket, error) {
+	return s.create(ctx, orgID, nil, in)
+}
+
+func (s *Service) create(ctx context.Context, orgID uuid.UUID, actor *store.User, in Input) (store.Ticket, error) {
+	var actorID *uuid.UUID
+	opener := "Automation"
+	if actor != nil {
+		actorID, opener = &actor.ID, ""
+	}
 	subject, description, err := cleanText(in.Subject, in.Description)
 	if err != nil {
 		return store.Ticket{}, err
@@ -217,13 +248,13 @@ func (s *Service) Create(ctx context.Context, actor store.User, in Input) (store
 		return store.Ticket{}, &auth.FieldError{Field: "priority", Message: "Choose a priority."}
 	}
 	q := store.New(s.pool)
-	o, err := q.GetOrganization(ctx, actor.OrganizationID)
+	o, err := q.GetOrganization(ctx, orgID)
 	if err != nil {
 		return store.Ticket{}, err
 	}
 	var contactID *uuid.UUID
 	if in.ConversationID != nil {
-		c, err := s.convs.Get(ctx, actor, *in.ConversationID)
+		c, err := q.GetConversation(ctx, store.GetConversationParams{ID: *in.ConversationID, OrganizationID: orgID})
 		if err != nil {
 			return store.Ticket{}, ErrNotFound
 		}
@@ -231,7 +262,7 @@ func (s *Service) Create(ctx context.Context, actor store.User, in Input) (store
 	} else {
 		in.TellCustomer = false
 	}
-	targets, err := s.Targets(ctx, actor.OrganizationID)
+	targets, err := s.Targets(ctx, orgID)
 	if err != nil {
 		return store.Ticket{}, err
 	}
@@ -243,23 +274,27 @@ func (s *Service) Create(ctx context.Context, actor store.User, in Input) (store
 	batch := &notify.Batch{}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := checkRefs(ctx, q, actor.OrganizationID, in.CategoryID, in.TeamID, in.AssigneeID); err != nil {
+		if err := checkRefs(ctx, q, orgID, in.CategoryID, in.TeamID, in.AssigneeID); err != nil {
 			return err
 		}
-		number, err := q.NextTicketNumber(ctx, actor.OrganizationID)
+		number, err := q.NextTicketNumber(ctx, orgID)
 		if err != nil {
 			return err
 		}
 		t, err = q.CreateTicket(ctx, store.CreateTicketParams{
-			OrganizationID: actor.OrganizationID, Number: number, Subject: subject, Description: description,
+			OrganizationID: orgID, Number: number, Subject: subject, Description: description,
 			Priority: in.Priority, CategoryID: in.CategoryID, TeamID: in.TeamID, AssigneeID: in.AssigneeID,
-			ContactID: contactID, ConversationID: in.ConversationID, CreatedBy: &actor.ID,
+			ContactID: contactID, ConversationID: in.ConversationID, CreatedBy: actorID,
 			FirstResponseDueAt: &firstDue, ResolutionDueAt: &resDue,
 		})
 		if err != nil {
 			return err
 		}
-		if err := event(ctx, q, t, store.TicketEventKindCreated, &actor.ID, "Opened the ticket ("+PriorityLabel(t.Priority)+" priority)."); err != nil {
+		what := "Opened the ticket (" + PriorityLabel(t.Priority) + " priority)."
+		if opener != "" {
+			what = "Opened by an automation rule (" + PriorityLabel(t.Priority) + " priority)."
+		}
+		if err := ticketEvent(ctx, q, t, store.TicketEventKindCreated, actorID, what); err != nil {
 			return err
 		}
 		if in.AssigneeID != nil {
@@ -267,7 +302,7 @@ func (s *Service) Create(ctx context.Context, actor store.User, in Input) (store
 			if err != nil {
 				return err
 			}
-			return s.notify.Send(ctx, tx, batch, actor.OrganizationID, []store.User{u}, &actor.ID, assignedNote(t))
+			return s.notify.Send(ctx, tx, batch, orgID, []store.User{u}, actorID, assignedNote(t))
 		}
 		return nil
 	})
@@ -277,7 +312,7 @@ func (s *Service) Create(ctx context.Context, actor store.User, in Input) (store
 	s.notify.Publish(ctx, batch)
 	s.publish(ctx, t)
 	if in.TellCustomer {
-		s.tellCustomer(ctx, actor, t, fmt.Sprintf(
+		s.tellCustomer(ctx, t, fmt.Sprintf(
 			"We've opened ticket #%d for this: %s. Our team will update you here. To check on it any time, send #%d.\n\n"+
 				"Kami telah membuka tiket #%d untuk perkara ini. Pasukan kami akan memaklumkan anda di sini. Untuk menyemak statusnya, hantar #%d.",
 			t.Number, t.Subject, t.Number, t.Number, t.Number))
@@ -296,7 +331,7 @@ func assignedNote(t store.Ticket) notify.Note {
 // TicketURL is the ticket's page.
 func TicketURL(number int64) string { return fmt.Sprintf("/tickets/%d", number) }
 
-func event(ctx context.Context, q *store.Queries, t store.Ticket, kind store.TicketEventKind, author *uuid.UUID, body string) error {
+func ticketEvent(ctx context.Context, q *store.Queries, t store.Ticket, kind store.TicketEventKind, author *uuid.UUID, body string) error {
 	return q.CreateTicketEvent(ctx, store.CreateTicketEventParams{
 		OrganizationID: t.OrganizationID, TicketID: t.ID, Kind: kind, AuthorID: author, Body: body,
 	})
@@ -308,7 +343,7 @@ func (s *Service) publish(ctx context.Context, t store.Ticket) {
 
 // tellCustomer posts a message about the ticket in its conversation and
 // notes in the history whether it could.
-func (s *Service) tellCustomer(ctx context.Context, actor store.User, t store.Ticket, body string) {
+func (s *Service) tellCustomer(ctx context.Context, t store.Ticket, body string) {
 	if t.ConversationID == nil {
 		return
 	}
@@ -320,7 +355,7 @@ func (s *Service) tellCustomer(ctx context.Context, actor store.User, t store.Ti
 			note = "Couldn't tell the customer."
 		}
 	}
-	if err := event(ctx, store.New(s.pool), t, store.TicketEventKindCustomer, nil, note); err != nil {
+	if err := ticketEvent(ctx, store.New(s.pool), t, store.TicketEventKindCustomer, nil, note); err != nil {
 		s.log.Warn("ticket: recording an event failed", "err", err)
 	}
 }
@@ -474,7 +509,7 @@ func (s *Service) Update(ctx context.Context, actor store.User, number int64, ch
 		if len(changes) == 0 {
 			return nil
 		}
-		return event(ctx, q, t, store.TicketEventKindChange, &actor.ID, strings.Join(changes, " · "))
+		return ticketEvent(ctx, q, t, store.TicketEventKindChange, &actor.ID, strings.Join(changes, " · "))
 	})
 	if err != nil {
 		return err
@@ -482,7 +517,7 @@ func (s *Service) Update(ctx context.Context, actor store.User, number int64, ch
 	s.notify.Publish(ctx, batch)
 	s.publish(ctx, t)
 	if resolvedNow {
-		s.tellCustomer(ctx, actor, t, fmt.Sprintf(
+		s.tellCustomer(ctx, t, fmt.Sprintf(
 			"Your ticket #%d (%s) is resolved. If you still need help, just reply here.\n\n"+
 				"Tiket anda #%d (%s) telah diselesaikan. Jika masih perlukan bantuan, balas sahaja di sini.",
 			t.Number, t.Subject, t.Number, t.Subject))
@@ -528,7 +563,7 @@ func (s *Service) Comment(ctx context.Context, actor store.User, number int64, b
 	ticket := store.Ticket{ID: t.ID, OrganizationID: t.OrganizationID, Number: t.Number, Subject: t.Subject}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := event(ctx, q, ticket, store.TicketEventKindComment, &actor.ID, body); err != nil {
+		if err := ticketEvent(ctx, q, ticket, store.TicketEventKindComment, &actor.ID, body); err != nil {
 			return err
 		}
 		if err := q.MarkTicketResponded(ctx, t.ID); err != nil {
@@ -629,7 +664,7 @@ func (s *Service) checkOne(ctx context.Context, t store.Ticket, now time.Time) e
 			}
 			what += "resolution"
 		}
-		if err := event(ctx, q, t, store.TicketEventKindSla, nil, "Missed the "+what+" target."); err != nil {
+		if err := ticketEvent(ctx, q, t, store.TicketEventKindSla, nil, "Missed the "+what+" target."); err != nil {
 			return err
 		}
 		sups, err := q.ListSupervisors(ctx, t.OrganizationID)
@@ -684,3 +719,93 @@ func (s *Service) DeleteCategory(ctx context.Context, actor store.User, id uuid.
 	_, err := store.New(s.pool).DeleteTicketCategory(ctx, store.DeleteTicketCategoryParams{ID: id, OrganizationID: actor.OrganizationID})
 	return err
 }
+
+// AutoChange is a change an automation rule makes to a ticket. Nil fields
+// stay as they are.
+type AutoChange struct {
+	Priority   *store.TicketPriority
+	TeamID     *uuid.UUID
+	AssigneeID *uuid.UUID
+}
+
+// ApplyAuto makes an automation rule's change, records it in the history
+// and tells a new assignee. It returns ErrNoChange when nothing differs.
+func (s *Service) ApplyAuto(ctx context.Context, orgID, ticketID uuid.UUID, rule string, ch AutoChange) error {
+	q := store.New(s.pool)
+	cur, err := q.GetTicket(ctx, ticketID)
+	if err != nil || cur.OrganizationID != orgID {
+		return ErrNotFound
+	}
+	o, err := q.GetOrganization(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	targets, err := s.Targets(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	priority, team, assignee := cur.Priority, cur.TeamID, cur.AssigneeID
+	if ch.Priority != nil {
+		if !validPriority(*ch.Priority) {
+			return errors.New("unknown priority")
+		}
+		priority = *ch.Priority
+	}
+	if ch.TeamID != nil {
+		team = ch.TeamID
+	}
+	if ch.AssigneeID != nil {
+		assignee = ch.AssigneeID
+	}
+	if priority == cur.Priority && sameID(team, cur.TeamID) && sameID(assignee, cur.AssigneeID) {
+		return ErrNoChange
+	}
+	batch := &notify.Batch{}
+	var t store.Ticket
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if err := checkRefs(ctx, q, orgID, cur.CategoryID, team, assignee); err != nil {
+			return errors.New("the team or person in the rule is no longer available")
+		}
+		t, err = q.UpdateTicketFields(ctx, store.UpdateTicketFieldsParams{
+			ID: cur.ID, Subject: cur.Subject, Priority: priority, CategoryID: cur.CategoryID, TeamID: team, AssigneeID: assignee,
+		})
+		if err != nil {
+			return err
+		}
+		var changes []string
+		if priority != cur.Priority {
+			changes = append(changes, "Priority: "+PriorityLabel(cur.Priority)+" → "+PriorityLabel(priority))
+			tg := targets[priority]
+			first := org.AddBusinessMinutes(o, cur.CreatedAt, tg.FirstResponse)
+			res := org.AddBusinessMinutes(o, cur.CreatedAt, tg.Resolution)
+			if err := q.SetTicketDue(ctx, store.SetTicketDueParams{ID: t.ID, FirstResponseDueAt: &first, ResolutionDueAt: &res}); err != nil {
+				return err
+			}
+		}
+		if !sameID(team, cur.TeamID) {
+			tm, _ := q.GetTeam(ctx, store.GetTeamParams{ID: *team, OrganizationID: orgID})
+			changes = append(changes, "Team: "+tm.Name)
+		}
+		if !sameID(assignee, cur.AssigneeID) {
+			u, err := q.GetUserByID(ctx, *assignee)
+			if err != nil {
+				return err
+			}
+			changes = append(changes, "Assigned to "+u.Name)
+			if err := s.notify.Send(ctx, tx, batch, orgID, []store.User{u}, nil, assignedNote(t)); err != nil {
+				return err
+			}
+		}
+		return ticketEvent(ctx, q, t, store.TicketEventKindChange, nil, "Automation ("+rule+"): "+strings.Join(changes, " · "))
+	})
+	if err != nil {
+		return err
+	}
+	s.notify.Publish(ctx, batch)
+	s.publish(ctx, t)
+	return nil
+}
+
+// ErrNoChange means an automatic change had nothing to do.
+var ErrNoChange = errors.New("ticket: nothing to change")

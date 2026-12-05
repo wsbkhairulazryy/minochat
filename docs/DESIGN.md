@@ -127,4 +127,11 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
   current tab in view.
 - Show who or what a message is about: notifications and lists name the
   customer ("Visitor 7a65" when they gave no name), never "a conversation".
+- Labels: customer labels are outlined (`border-soft-mist bg-paper-white`),
+  conversation labels are lilac (`bg-lilac-mist`), both small rounded text,
+  never coloured by meaning. The inbox list shows up to three.
+- Editors that build a list of lines (automation rules) redraw the form on
+  the server when a dropdown changes; each line is a bordered box with its
+  Remove button on the right (below on phones), and every select has a
+  screen-reader label naming the line ("Condition 2: value").
 - Build new screens from these classes. Add a new component here and to the style guide before using it in several places.

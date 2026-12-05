@@ -12,6 +12,7 @@ import (
 )
 
 type Querier interface {
+	AddConversationLabel(ctx context.Context, arg AddConversationLabelParams) error
 	AddTeamMember(ctx context.Context, arg AddTeamMemberParams) error
 	// Succeeds only if the step is newer than the last one used.
 	AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPStepParams) (int64, error)
@@ -26,6 +27,7 @@ type Querier interface {
 	// Resolved tickets close by themselves after a while.
 	CloseResolvedTickets(ctx context.Context, before *time.Time) ([]CloseResolvedTicketsRow, error)
 	CountActiveAdmins(ctx context.Context, organizationID uuid.UUID) (int64, error)
+	CountAutomationRules(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountContactMessages(ctx context.Context, conversationID uuid.UUID) (int64, error)
 	CountInbox(ctx context.Context, arg CountInboxParams) (CountInboxRow, error)
 	CountKBDocuments(ctx context.Context, organizationID uuid.UUID) (CountKBDocumentsRow, error)
@@ -34,6 +36,7 @@ type Querier interface {
 	CountUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
+	CreateAutomationRule(ctx context.Context, arg CreateAutomationRuleParams) (AutomationRule, error)
 	CreateCSATResponse(ctx context.Context, arg CreateCSATResponseParams) error
 	CreateContact(ctx context.Context, arg CreateContactParams) (Contact, error)
 	CreateContactIdentity(ctx context.Context, arg CreateContactIdentityParams) error
@@ -57,6 +60,7 @@ type Querier interface {
 	CreateTicketEvent(ctx context.Context, arg CreateTicketEventParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error)
+	DeleteAutomationRule(ctx context.Context, arg DeleteAutomationRuleParams) (int64, error)
 	// Conversations, messages, identities and ratings go with it.
 	DeleteContact(ctx context.Context, arg DeleteContactParams) (int64, error)
 	// Comments may hold personal details; only automatic history is kept.
@@ -66,6 +70,7 @@ type Querier interface {
 	DeleteIdleContacts(ctx context.Context, arg DeleteIdleContactsParams) (int64, error)
 	DeleteKBChunks(ctx context.Context, documentID uuid.UUID) error
 	DeleteKBDocument(ctx context.Context, arg DeleteKBDocumentParams) (int64, error)
+	DeleteOldAutomationRuns(ctx context.Context) error
 	DeleteOldTickets(ctx context.Context, arg DeleteOldTicketsParams) (int64, error)
 	// Keeps 30 days of history for the record, then removes rows.
 	DeleteOldUserSessions(ctx context.Context) (int64, error)
@@ -82,10 +87,12 @@ type Querier interface {
 	// For the customer's own "#1042" lookup: only their tickets.
 	FindContactTicket(ctx context.Context, arg FindContactTicketParams) (Ticket, error)
 	FindWhatsAppIntegrationsByPhoneID(ctx context.Context, dollar_1 string) ([]Integration, error)
+	GetAutomationRule(ctx context.Context, arg GetAutomationRuleParams) (AutomationRule, error)
 	GetContact(ctx context.Context, arg GetContactParams) (Contact, error)
 	// How to reach a contact on a channel (the WhatsApp number, for example).
 	GetContactIdentity(ctx context.Context, arg GetContactIdentityParams) (string, error)
 	GetConversation(ctx context.Context, arg GetConversationParams) (GetConversationRow, error)
+	GetConversationRating(ctx context.Context, conversationID uuid.UUID) (int32, error)
 	GetGeminiIntegration(ctx context.Context, organizationID uuid.UUID) (Integration, error)
 	GetIntegration(ctx context.Context, arg GetIntegrationParams) (Integration, error)
 	// For webhooks, which arrive without a logged-in user.
@@ -94,6 +101,7 @@ type Querier interface {
 	// ---- conversations ----------------------------------------------------------
 	GetLatestConversationForContact(ctx context.Context, arg GetLatestConversationForContactParams) (Conversation, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
+	GetMessageBody(ctx context.Context, arg GetMessageBodyParams) (string, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
 	GetSavedReply(ctx context.Context, arg GetSavedReplyParams) (SavedReply, error)
@@ -112,6 +120,7 @@ type Querier interface {
 	// ---- monitoring -----------------------------------------------------------------
 	LastBackup(ctx context.Context) (BackupRun, error)
 	LastGoodBackup(ctx context.Context) (BackupRun, error)
+	LatestContactMessage(ctx context.Context, conversationID uuid.UUID) (string, error)
 	LatestContactMessageID(ctx context.Context, conversationID uuid.UUID) (int64, error)
 	ListAdmins(ctx context.Context, organizationID uuid.UUID) ([]User, error)
 	// Everyone active, with how many open conversations they have.
@@ -119,6 +128,8 @@ type Querier interface {
 	// Newest first. Pass before_id = 0 for the first page.
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	ListAutoAssignOrganizations(ctx context.Context) ([]uuid.UUID, error)
+	ListAutomationRules(ctx context.Context, organizationID uuid.UUID) ([]AutomationRule, error)
+	ListAutomationRuns(ctx context.Context, organizationID uuid.UUID) ([]ListAutomationRunsRow, error)
 	ListContactConversations(ctx context.Context, contactID uuid.UUID) ([]Conversation, error)
 	ListContactIdentities(ctx context.Context, contactID uuid.UUID) ([]ListContactIdentitiesRow, error)
 	ListContactMediaKeys(ctx context.Context, contactID uuid.UUID) ([]string, error)
@@ -132,6 +143,8 @@ type Querier interface {
 	// Unassigned leaves out conversations the AI assistant is still answering.
 	// team is '' (every team), 'none' (the general queue) or a team's id.
 	ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error)
+	ListEnabledRulesForTrigger(ctx context.Context, arg ListEnabledRulesForTriggerParams) ([]AutomationRule, error)
+	ListEnabledTimedRules(ctx context.Context) ([]AutomationRule, error)
 	// Closed conversations with no activity since the cut-off.
 	ListExpiredConversations(ctx context.Context, arg ListExpiredConversationsParams) ([]uuid.UUID, error)
 	ListIntegrations(ctx context.Context, organizationID uuid.UUID) ([]Integration, error)
@@ -141,6 +154,9 @@ type Querier interface {
 	ListMessages(ctx context.Context, conversationID uuid.UUID) ([]ListMessagesRow, error)
 	ListNotifications(ctx context.Context, userID uuid.UUID) ([]Notification, error)
 	ListOrganizationIDs(ctx context.Context) ([]uuid.UUID, error)
+	// For "test this rule": the latest conversations.
+	ListRecentConversationIDs(ctx context.Context, organizationID uuid.UUID) ([]uuid.UUID, error)
+	ListRecentTicketIDs(ctx context.Context, organizationID uuid.UUID) ([]uuid.UUID, error)
 	// ---- retention -------------------------------------------------------------------
 	ListRetentionOrganizations(ctx context.Context) ([]ListRetentionOrganizationsRow, error)
 	// Active tickets with a target that is due by the given time and not yet
@@ -151,6 +167,9 @@ type Querier interface {
 	ListSLAPolicies(ctx context.Context, organizationID uuid.UUID) ([]SlaPolicy, error)
 	// ---- saved replies -----------------------------------------------------------
 	ListSavedReplies(ctx context.Context, arg ListSavedRepliesParams) ([]SavedReply, error)
+	// Open conversations where the team replied last and the customer has been
+	// quiet since before the time.
+	ListSilentSince(ctx context.Context, arg ListSilentSinceParams) ([]ListSilentSinceRow, error)
 	// Who hears about breached targets besides the assignee.
 	ListSupervisors(ctx context.Context, organizationID uuid.UUID) ([]User, error)
 	ListTeamMemberUsers(ctx context.Context, teamID uuid.UUID) ([]User, error)
@@ -172,6 +191,8 @@ type Querier interface {
 	// once the assistant has chosen their queue. Locked, so two workers don't
 	// hand out the same conversation.
 	ListWaitingForAgent(ctx context.Context, organizationID uuid.UUID) ([]ListWaitingForAgentRow, error)
+	// Open conversations whose customer has waited for a person since before the time.
+	ListWaitingSince(ctx context.Context, arg ListWaitingSinceParams) ([]ListWaitingSinceRow, error)
 	MarkAllKBDocumentsProcessing(ctx context.Context, organizationID uuid.UUID) ([]uuid.UUID, error)
 	// Reports. Every query takes a period [from_at, to_at) and a channel
 	// ('' for all). Times are in seconds.
@@ -201,6 +222,7 @@ type Querier interface {
 	// Automatic replies don't replace the customer's words as the preview.
 	// sent_at comes from the app's clock, which also decides when to repeat it.
 	RecordAutoReply(ctx context.Context, arg RecordAutoReplyParams) error
+	RecordAutomationRun(ctx context.Context, arg RecordAutomationRunParams) error
 	// The assistant answered, so the customer isn't waiting for a person.
 	RecordBotMessage(ctx context.Context, arg RecordBotMessageParams) error
 	// sent_at (the app's clock) starts WhatsApp's 24-hour reply window.
@@ -220,12 +242,18 @@ type Querier interface {
 	// Invalidates every unused link for a user.
 	RevokePasswordTokens(ctx context.Context, userID uuid.UUID) error
 	RevokeUserSession(ctx context.Context, arg RevokeUserSessionParams) (int64, error)
+	// Whether the rule already ran for this conversation (since a time, for timed rules).
+	RuleRanForConversation(ctx context.Context, arg RuleRanForConversationParams) (bool, error)
+	RuleRanForTicket(ctx context.Context, arg RuleRanForTicketParams) (bool, error)
 	// The chunks closest in meaning to the query, with their document titles.
 	SearchKB(ctx context.Context, arg SearchKBParams) ([]SearchKBRow, error)
+	SetAutomationRuleEnabled(ctx context.Context, arg SetAutomationRuleEnabledParams) error
 	SetBotActive(ctx context.Context, arg SetBotActiveParams) error
 	SetCSATEnabled(ctx context.Context, arg SetCSATEnabledParams) error
+	SetContactLabels(ctx context.Context, arg SetContactLabelsParams) error
 	SetContactPhone(ctx context.Context, arg SetContactPhoneParams) error
 	SetConversationAssignee(ctx context.Context, arg SetConversationAssigneeParams) error
+	SetConversationLabels(ctx context.Context, arg SetConversationLabelsParams) error
 	SetConversationSummary(ctx context.Context, arg SetConversationSummaryParams) error
 	SetConversationTeam(ctx context.Context, arg SetConversationTeamParams) error
 	SetIntegrationStatus(ctx context.Context, arg SetIntegrationStatusParams) error
@@ -239,6 +267,8 @@ type Querier interface {
 	// Also ends every existing session for the user.
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	SetUserStatus(ctx context.Context, arg SetUserStatusParams) error
+	StopBot(ctx context.Context, id uuid.UUID) error
+	TouchAutomationRule(ctx context.Context, id uuid.UUID) error
 	TouchContact(ctx context.Context, id uuid.UUID) error
 	// Called while MinoChat is open in the person's browser. Returns when they
 	// were last active before this, to notice them coming online.
@@ -248,6 +278,7 @@ type Querier interface {
 	// Updates "last active" at most every 5 minutes, to keep writes low.
 	TouchUserSession(ctx context.Context, arg TouchUserSessionParams) error
 	UpdateAISettings(ctx context.Context, arg UpdateAISettingsParams) (Organization, error)
+	UpdateAutomationRule(ctx context.Context, arg UpdateAutomationRuleParams) (AutomationRule, error)
 	UpdateContactDetails(ctx context.Context, arg UpdateContactDetailsParams) (Contact, error)
 	// Statuses can arrive out of order; never move backwards (read -> delivered).
 	UpdateDeliveryByExternalID(ctx context.Context, arg UpdateDeliveryByExternalIDParams) (uuid.UUID, error)

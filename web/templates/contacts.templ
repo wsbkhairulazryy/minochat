@@ -63,6 +63,7 @@ templ ContactPage(id string, title string, f Form, convs []PrevConversation, fir
 				@FormError(f)
 				@Field(f, FieldOpts{Name: "name", Label: "Name", MaxLength: 100, Autocomplete: "off"})
 				@Field(f, FieldOpts{Name: "email", Label: "Email", Type: "email", Autocomplete: "off"})
+				@Field(f, FieldOpts{Name: "labels", Label: "Labels", MaxLength: 300, Autocomplete: "off", Hint: "Separate with commas, like vip, wholesale. Automation rules can check them."})
 				<button type="submit" class="btn btn-secondary">Save</button>
 			</form>
 			<section class="card p-6" aria-labelledby="convs-heading">

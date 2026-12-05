@@ -58,7 +58,7 @@ func (q *Queries) CountInbox(ctx context.Context, arg CountInboxParams) (CountIn
 const createContact = `-- name: CreateContact :one
 INSERT INTO contacts (organization_id, name, email, phone)
 VALUES ($1, $2, $3, $4)
-RETURNING id, organization_id, name, email, phone, created_at, updated_at, last_seen_at
+RETURNING id, organization_id, name, email, phone, created_at, updated_at, last_seen_at, labels
 `
 
 type CreateContactParams struct {
@@ -85,6 +85,7 @@ func (q *Queries) CreateContact(ctx context.Context, arg CreateContactParams) (C
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastSeenAt,
+		&i.Labels,
 	)
 	return i, err
 }
@@ -114,7 +115,7 @@ func (q *Queries) CreateContactIdentity(ctx context.Context, arg CreateContactId
 const createConversation = `-- name: CreateConversation :one
 INSERT INTO conversations (organization_id, contact_id, channel, integration_id)
 VALUES ($1, $2, $3, $4)
-RETURNING id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at, bot_started, handed_over_at, first_agent_reply_at, csat_requested_at
+RETURNING id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at, bot_started, handed_over_at, first_agent_reply_at, csat_requested_at, labels
 `
 
 type CreateConversationParams struct {
@@ -158,6 +159,7 @@ func (q *Queries) CreateConversation(ctx context.Context, arg CreateConversation
 		&i.HandedOverAt,
 		&i.FirstAgentReplyAt,
 		&i.CsatRequestedAt,
+		&i.Labels,
 	)
 	return i, err
 }
@@ -236,7 +238,7 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) (M
 
 const findContactByIdentity = `-- name: FindContactByIdentity :one
 
-SELECT c.id, c.organization_id, c.name, c.email, c.phone, c.created_at, c.updated_at, c.last_seen_at FROM contacts c
+SELECT c.id, c.organization_id, c.name, c.email, c.phone, c.created_at, c.updated_at, c.last_seen_at, c.labels FROM contacts c
 JOIN contact_identities i ON i.contact_id = c.id
 WHERE i.organization_id = $1 AND i.channel = $2 AND i.external_id = $3
 `
@@ -260,12 +262,13 @@ func (q *Queries) FindContactByIdentity(ctx context.Context, arg FindContactById
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastSeenAt,
+		&i.Labels,
 	)
 	return i, err
 }
 
 const getContact = `-- name: GetContact :one
-SELECT id, organization_id, name, email, phone, created_at, updated_at, last_seen_at FROM contacts
+SELECT id, organization_id, name, email, phone, created_at, updated_at, last_seen_at, labels FROM contacts
 WHERE id = $1 AND organization_id = $2
 `
 
@@ -286,6 +289,7 @@ func (q *Queries) GetContact(ctx context.Context, arg GetContactParams) (Contact
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastSeenAt,
+		&i.Labels,
 	)
 	return i, err
 }
@@ -311,7 +315,7 @@ func (q *Queries) GetContactIdentity(ctx context.Context, arg GetContactIdentity
 }
 
 const getConversation = `-- name: GetConversation :one
-SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason, c.team_id, c.routed_at, c.summary, c.summary_at, c.bot_started, c.handed_over_at, c.first_agent_reply_at, c.csat_requested_at,
+SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason, c.team_id, c.routed_at, c.summary, c.summary_at, c.bot_started, c.handed_over_at, c.first_agent_reply_at, c.csat_requested_at, c.labels,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
        coalesce(ct.phone, '')::text AS contact_phone,
@@ -355,6 +359,7 @@ type GetConversationRow struct {
 	HandedOverAt         *time.Time         `json:"handed_over_at"`
 	FirstAgentReplyAt    *time.Time         `json:"first_agent_reply_at"`
 	CsatRequestedAt      *time.Time         `json:"csat_requested_at"`
+	Labels               []string           `json:"labels"`
 	ContactName          string             `json:"contact_name"`
 	ContactEmail         string             `json:"contact_email"`
 	ContactPhone         string             `json:"contact_phone"`
@@ -391,6 +396,7 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 		&i.HandedOverAt,
 		&i.FirstAgentReplyAt,
 		&i.CsatRequestedAt,
+		&i.Labels,
 		&i.ContactName,
 		&i.ContactEmail,
 		&i.ContactPhone,
@@ -402,7 +408,7 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 
 const getLatestConversationForContact = `-- name: GetLatestConversationForContact :one
 
-SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at, bot_started, handed_over_at, first_agent_reply_at, csat_requested_at FROM conversations
+SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at, bot_started, handed_over_at, first_agent_reply_at, csat_requested_at, labels FROM conversations
 WHERE contact_id = $1 AND channel = $2
 ORDER BY created_at DESC
 LIMIT 1
@@ -443,6 +449,7 @@ func (q *Queries) GetLatestConversationForContact(ctx context.Context, arg GetLa
 		&i.HandedOverAt,
 		&i.FirstAgentReplyAt,
 		&i.CsatRequestedAt,
+		&i.Labels,
 	)
 	return i, err
 }
@@ -496,7 +503,7 @@ func (q *Queries) LatestContactMessageID(ctx context.Context, conversationID uui
 }
 
 const listContactConversations = `-- name: ListContactConversations :many
-SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at, bot_started, handed_over_at, first_agent_reply_at, csat_requested_at FROM conversations
+SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at, bot_started, handed_over_at, first_agent_reply_at, csat_requested_at, labels FROM conversations
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT 50
@@ -537,6 +544,7 @@ func (q *Queries) ListContactConversations(ctx context.Context, contactID uuid.U
 			&i.HandedOverAt,
 			&i.FirstAgentReplyAt,
 			&i.CsatRequestedAt,
+			&i.Labels,
 		); err != nil {
 			return nil, err
 		}
@@ -549,7 +557,7 @@ func (q *Queries) ListContactConversations(ctx context.Context, contactID uuid.U
 }
 
 const listContacts = `-- name: ListContacts :many
-SELECT c.id, c.organization_id, c.name, c.email, c.phone, c.created_at, c.updated_at, c.last_seen_at,
+SELECT c.id, c.organization_id, c.name, c.email, c.phone, c.created_at, c.updated_at, c.last_seen_at, c.labels,
        (SELECT count(*) FROM conversations v WHERE v.contact_id = c.id) AS conversation_count
 FROM contacts c
 WHERE c.organization_id = $1
@@ -574,6 +582,7 @@ type ListContactsRow struct {
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
 	LastSeenAt        time.Time `json:"last_seen_at"`
+	Labels            []string  `json:"labels"`
 	ConversationCount int64     `json:"conversation_count"`
 }
 
@@ -596,6 +605,7 @@ func (q *Queries) ListContacts(ctx context.Context, arg ListContactsParams) ([]L
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.LastSeenAt,
+			&i.Labels,
 			&i.ConversationCount,
 		); err != nil {
 			return nil, err
@@ -609,7 +619,7 @@ func (q *Queries) ListContacts(ctx context.Context, arg ListContactsParams) ([]L
 }
 
 const listConversations = `-- name: ListConversations :many
-SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason, c.team_id, c.routed_at, c.summary, c.summary_at, c.bot_started, c.handed_over_at, c.first_agent_reply_at, c.csat_requested_at,
+SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason, c.team_id, c.routed_at, c.summary, c.summary_at, c.bot_started, c.handed_over_at, c.first_agent_reply_at, c.csat_requested_at, c.labels,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
        coalesce(u.name, '')::text   AS assignee_name,
@@ -665,6 +675,7 @@ type ListConversationsRow struct {
 	HandedOverAt         *time.Time         `json:"handed_over_at"`
 	FirstAgentReplyAt    *time.Time         `json:"first_agent_reply_at"`
 	CsatRequestedAt      *time.Time         `json:"csat_requested_at"`
+	Labels               []string           `json:"labels"`
 	ContactName          string             `json:"contact_name"`
 	ContactEmail         string             `json:"contact_email"`
 	AssigneeName         string             `json:"assignee_name"`
@@ -715,6 +726,7 @@ func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsPa
 			&i.HandedOverAt,
 			&i.FirstAgentReplyAt,
 			&i.CsatRequestedAt,
+			&i.Labels,
 			&i.ContactName,
 			&i.ContactEmail,
 			&i.AssigneeName,
@@ -1005,7 +1017,7 @@ func (q *Queries) TouchContact(ctx context.Context, id uuid.UUID) error {
 const updateContactDetails = `-- name: UpdateContactDetails :one
 UPDATE contacts SET name = $3, email = $4
 WHERE id = $1 AND organization_id = $2
-RETURNING id, organization_id, name, email, phone, created_at, updated_at, last_seen_at
+RETURNING id, organization_id, name, email, phone, created_at, updated_at, last_seen_at, labels
 `
 
 type UpdateContactDetailsParams struct {
@@ -1032,6 +1044,7 @@ func (q *Queries) UpdateContactDetails(ctx context.Context, arg UpdateContactDet
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastSeenAt,
+		&i.Labels,
 	)
 	return i, err
 }

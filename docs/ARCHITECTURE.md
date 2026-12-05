@@ -294,6 +294,27 @@ customer sends "#1001" ──► answered at once from their own tickets (no AI,
   `docs/PDPA.md`).
 - **Load test:** `cmd/loadtest` (results in `docs/DEPLOY.md`).
 
+## Automation rules (Phase 9A)
+
+```
+conversation / ticket / CSAT code ──► event.Event (kind, org, conversation, ticket, message, rating)
+   └─ queued as River "automation_event" (in the same transaction where there is one)
+River "automation_scan" every minute ──► timed rules: waiting X minutes, silent X hours
+automation.Service.Handle ──► enabled rules for the trigger ──► once-per-conversation check
+   ──► facts (conversation, customer labels, message, business hours, ticket, rating)
+   ──► all conditions hold? ──► actions in order ──► automation_runs (activity log)
+```
+
+- **Tables:** `automation_rules` (trigger, `trigger_after`, conditions and
+  actions as JSON, run count) and `automation_runs` (what each run did, kept
+  90 days). `contacts.labels` and `conversations.labels` are text arrays.
+- **No loops:** actions go through `conversation.Auto*` and
+  `ticket.CreateAuto`/`ApplyAuto`, which never raise events; only people's
+  actions and customers' messages do.
+- **The editor** is one form: changing a dropdown or adding a line posts to
+  `/settings/automation/editor`, which redraws the form so each line offers
+  what fits its trigger. It works without JavaScript too (full page).
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -312,3 +333,4 @@ customer sends "#1001" ──► answered at once from their own tickets (no AI,
 | 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | Done |
 | 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | Done |
 | 8. Go-live | Backups, monitoring, data-protection (PDPA) tooling, load test, deploy pipeline | **Done** (server, domain and accounts: owner) |
+| 9A. Automation | Rules: when / if / then, labels, templates, test mode, activity log | **Done** |

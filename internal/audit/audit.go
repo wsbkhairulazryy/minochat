@@ -43,6 +43,9 @@ const (
 	TeamCreated          = "team.created"
 	TeamUpdated          = "team.updated"
 	TeamDeleted          = "team.deleted"
+	AutomationCreated    = "automation.rule_created"
+	AutomationUpdated    = "automation.rule_updated"
+	AutomationDeleted    = "automation.rule_deleted"
 	RoutingUpdated       = "routing.updated"
 	SavedReplyChanged    = "saved_reply.changed"
 	SavedReplyDeleted    = "saved_reply.deleted"
@@ -85,6 +88,9 @@ var Labels = map[string]string{
 	TeamCreated:          "Created a team",
 	TeamUpdated:          "Changed a team",
 	TeamDeleted:          "Deleted a team",
+	AutomationCreated:    "Created an automation rule",
+	AutomationUpdated:    "Changed an automation rule",
+	AutomationDeleted:    "Deleted an automation rule",
 	RoutingUpdated:       "Changed automatic assignment",
 	SavedReplyChanged:    "Saved a reply",
 	SavedReplyDeleted:    "Deleted a saved reply",

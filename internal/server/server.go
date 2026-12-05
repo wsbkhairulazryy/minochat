@@ -16,6 +16,7 @@ import (
 
 	"github.com/wsbkhairulazryy/minochat/internal/assistant"
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/automation"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
@@ -73,6 +74,7 @@ type Deps struct {
 	Assistant     *assistant.Service
 	Teams         *team.Service
 	Tickets       *ticket.Service
+	Automation    *automation.Service
 	Privacy       *privacy.Service
 	Watcher       *monitor.Watcher
 	// Metrics are served at /metrics to callers with MetricsToken.
@@ -179,6 +181,7 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/inbox/{id}/thread", s.handleThread)
 			r.Post("/inbox/{id}/messages", s.handleReply)
 			r.Post("/inbox/{id}/assign", s.handleAssign)
+			r.Post("/inbox/{id}/labels", s.handleConversationLabels)
 			r.Post("/inbox/{id}/close", s.handleCloseConversation(true))
 			r.Post("/inbox/{id}/reopen", s.handleCloseConversation(false))
 			r.Post("/inbox/{id}/takeover", s.handleTakeOver)
@@ -273,6 +276,14 @@ func (s *Server) Routes() http.Handler {
 				r.Post("/settings/teams/{id}/delete", s.handleTeamDelete)
 				r.Post("/settings/routing", s.handleRoutingSave)
 				r.Get("/settings/tickets", s.handleTicketSettings)
+				r.Get("/settings/automation", s.handleAutomation)
+				r.Get("/settings/automation/new", s.handleRuleNew)
+				r.Post("/settings/automation", s.handleRuleSave)
+				r.Post("/settings/automation/editor", s.handleRuleRedraw)
+				r.Get("/settings/automation/{id}", s.handleRuleEdit)
+				r.Post("/settings/automation/{id}", s.handleRuleSave)
+				r.Post("/settings/automation/{id}/toggle", s.handleRuleToggle)
+				r.Post("/settings/automation/{id}/delete", s.handleRuleDelete)
 				r.Post("/settings/tickets/targets", s.handleTicketTargets)
 				r.Post("/settings/tickets/categories", s.handleTicketCategoryAdd)
 				r.Post("/settings/tickets/categories/suggested", s.handleTicketCategoriesSuggested)

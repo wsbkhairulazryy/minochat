@@ -1,0 +1,466 @@
+package templates
+
+// RuleSummary is one rule in the list.
+type RuleSummary struct {
+	ID       string
+	Name     string
+	Enabled  bool
+	When     string
+	If       string
+	Then     string
+	RunCount int64
+	LastRun  string
+}
+
+// PresetView is a ready-made rule to start from.
+type PresetView struct {
+	Key  string
+	Name string
+	Why  string
+}
+
+// RunRow is one line of the activity log.
+type RunRow struct {
+	When      string
+	Rule      string
+	Target    string
+	TargetURL string
+	Detail    string
+	OK        bool
+}
+
+// AutomationView is Settings → Automation.
+type AutomationView struct {
+	Rules   []RuleSummary
+	Presets []PresetView
+	Runs    []RunRow
+	AtLimit bool
+}
+
+templ AutomationPage(v AutomationView) {
+	@AppLayout("Automation", NavSettings) {
+		@PageHeader("Settings", "These apply to everyone at your company.")
+		@SettingsTabs("automation")
+		<div class="grid max-w-3xl grid-cols-1 gap-6">
+			<section class="card space-y-4 p-6" aria-labelledby="rules-heading">
+				<div class="flex flex-wrap items-start justify-between gap-4">
+					<div class="max-w-xl">
+						<h2 id="rules-heading" class="text-label font-emphasis">Automation rules</h2>
+						<p class="mt-1 text-body-sm text-stone-gray">
+							When something happens, if your conditions are met, MinoChat does the work for you: sends the conversation to a team, adds a label, opens a ticket, tells a supervisor.
+							Each rule runs at most once per conversation, and rules don't set each other off.
+						</p>
+					</div>
+					if !v.AtLimit {
+						<a href="/settings/automation/new" class="btn btn-primary">New rule</a>
+					}
+				</div>
+				if v.AtLimit {
+					<p class="text-body-sm">You've reached the most rules a company can have. Delete one to add another.</p>
+				}
+				if len(v.Rules) == 0 {
+					<p class="rounded-lg border border-dashed border-soft-mist px-4 py-6 text-center text-body-sm text-stone-gray">
+						No rules yet. Start from a template below, or make your own.
+					</p>
+				} else {
+					<ul class="divide-y divide-soft-mist border-t border-soft-mist" role="list">
+						for _, r := range v.Rules {
+							<li class="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between">
+								<div class="min-w-0 space-y-1">
+									<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+										<a href={ templ.SafeURL("/settings/automation/" + r.ID) } class="font-emphasis hover:underline">{ r.Name }</a>
+										if r.Enabled {
+											<span class="status status-ok">On</span>
+										} else {
+											<span class="status status-neutral text-stone-gray">Off</span>
+										}
+									</div>
+									<p class="text-body-sm"><span class="text-stone-gray">When</span> { r.When }</p>
+									if r.If != "" {
+										<p class="text-body-sm"><span class="text-stone-gray">If</span> { r.If }</p>
+									}
+									<p class="text-body-sm"><span class="text-stone-gray">Then</span> { r.Then }</p>
+									<p class="text-caption text-stone-gray">
+										if r.RunCount == 0 {
+											Hasn't run yet
+										} else {
+											Ran { runTimes(r.RunCount) } · last { r.LastRun }
+										}
+									</p>
+								</div>
+								<form method="post" action={ templ.SafeURL("/settings/automation/" + r.ID + "/toggle") } class="shrink-0">
+									if r.Enabled {
+										<input type="hidden" name="enabled" value="0"/>
+										<button type="submit" class="btn btn-secondary" aria-label={ "Turn off " + r.Name }>Turn off</button>
+									} else {
+										<input type="hidden" name="enabled" value="1"/>
+										<button type="submit" class="btn btn-secondary" aria-label={ "Turn on " + r.Name }>Turn on</button>
+									}
+								</form>
+							</li>
+						}
+					</ul>
+				}
+			</section>
+			if !v.AtLimit {
+				<section class="card space-y-4 p-6" aria-labelledby="presets-heading">
+					<div>
+						<h2 id="presets-heading" class="text-label font-emphasis">Start from a template</h2>
+						<p class="mt-1 text-body-sm text-stone-gray">Opens the rule for you to check and change before saving.</p>
+					</div>
+					<ul class="grid gap-3 sm:grid-cols-2" role="list">
+						for _, p := range v.Presets {
+							<li>
+								<a href={ templ.SafeURL("/settings/automation/new?preset=" + p.Key) } class="block h-full rounded-lg border border-soft-mist bg-paper-white p-4 hover:border-royal-violet">
+									<span class="block font-emphasis">{ p.Name }</span>
+									<span class="mt-1 block text-body-sm text-stone-gray">{ p.Why }</span>
+								</a>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			<section class="card p-0" aria-labelledby="runs-heading">
+				<div class="p-6 pb-3">
+					<h2 id="runs-heading" class="text-label font-emphasis">Activity</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">What the rules did lately. Kept for 90 days.</p>
+				</div>
+				if len(v.Runs) == 0 {
+					<p class="border-t border-soft-mist px-6 py-6 text-body-sm text-stone-gray">Nothing yet. When a rule runs, you'll see it here.</p>
+				} else {
+					<table class="table-stack w-full text-left text-body-sm">
+						<thead class="border-y border-soft-mist text-stone-gray">
+							<tr>
+								<th scope="col" class="px-6 py-3 font-emphasis">When</th>
+								<th scope="col" class="px-6 py-3 font-emphasis">Rule</th>
+								<th scope="col" class="px-6 py-3 font-emphasis">For</th>
+								<th scope="col" class="px-6 py-3 font-emphasis">What happened</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-soft-mist">
+							for _, run := range v.Runs {
+								<tr>
+									<td class="whitespace-nowrap px-6 py-3 text-stone-gray tabular-nums">{ run.When }</td>
+									<td class="px-6 py-3 font-emphasis">{ run.Rule }</td>
+									<td class="whitespace-nowrap px-6 py-3" data-label="For">
+										if run.TargetURL != "" {
+											<a href={ templ.SafeURL(run.TargetURL) } class="link">{ run.Target }</a>
+										} else {
+											<span class="text-stone-gray">{ run.Target }</span>
+										}
+									</td>
+									<td class="px-6 py-3" data-label="What happened">
+										if !run.OK {
+											<span class="status status-down">Partly failed</span>
+											<br/>
+										}
+										{ run.Detail }
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				}
+			</section>
+		</div>
+	}
+}
+
+func runTimes(n int64) string {
+	if n == 1 {
+		return "once"
+	}
+	return i64toa(n) + " times"
+}
+
+// RuleLine is one "if" or "then" line in the editor.
+type RuleLine struct {
+	Key     string   // field or action
+	Keys    []Option // what can be chosen
+	Op      string
+	Ops     []Option
+	Value   string
+	Kind    string   // which input the value needs
+	Choices []Option // for a select
+	Hint    string
+}
+
+// TestRow is how the rule treats one recent conversation or ticket.
+type TestRow struct {
+	Label   string
+	URL     string
+	Matches bool
+}
+
+// RuleEditorView is the rule editor.
+type RuleEditorView struct {
+	ID         string
+	Form       Form // name, after; Error for the whole rule
+	Enabled    bool
+	Trigger    string
+	Triggers   []Option
+	Unit       string // minutes or hours for timed triggers
+	MinAfter   int
+	MaxAfter   int
+	Conditions []RuleLine
+	Actions    []RuleLine
+	CanAddIf   bool
+	CanAddThen bool
+	Tested     bool
+	Test       []TestRow
+	TestOf     string // "conversations" or "tickets"
+}
+
+func editorAction(id string) string {
+	if id == "" {
+		return "/settings/automation"
+	}
+	return "/settings/automation/" + id
+}
+
+templ RuleEditorPage(v RuleEditorView) {
+	@AppLayout("Automation rule", NavSettings) {
+		@BackLink("/settings/automation", "Automation")
+		if v.ID == "" {
+			@PageHeader("New rule", "")
+		} else {
+			@PageHeader(v.Form.Value("name"), "")
+		}
+		@RuleEditor(v)
+		if v.ID != "" {
+			<form method="post" action={ templ.SafeURL("/settings/automation/" + v.ID + "/delete") } class="mt-6 max-w-3xl" hx-confirm={ "Delete the rule “" + v.Form.Value("name") + "”? Its activity is deleted too." }>
+				<button type="submit" class="btn btn-ghost border border-soft-mist text-danger">Delete rule</button>
+			</form>
+		}
+	}
+}
+
+// RuleEditor is the form; its dropdowns redraw it so each line offers what fits.
+templ RuleEditor(v RuleEditorView) {
+	<form
+		id="rule-editor"
+		method="post"
+		action={ templ.SafeURL(editorAction(v.ID)) }
+		class="max-w-3xl space-y-6"
+		novalidate
+		hx-disinherit="*"
+	>
+		<input type="hidden" name="id" value={ v.ID }/>
+		@FormError(v.Form)
+		<section class="card space-y-5 p-6">
+			@Field(v.Form, FieldOpts{Name: "name", Label: "Rule name", Required: true, MaxLength: 80, Autocomplete: "off", Hint: "So you recognise it in the list and in notes, like “Refunds to Billing”."})
+			<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-soft-mist p-3 text-body-sm has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40">
+				<input type="checkbox" name="enabled" value="1" class="mt-0.5 h-4 w-4 shrink-0 accent-midnight-wine" checked?={ v.Enabled }/>
+				<span>
+					<span class="font-emphasis">Rule is on</span><br/>
+					<span class="text-stone-gray">Turn it off to keep it without it running.</span>
+				</span>
+			</label>
+		</section>
+		<section class="card space-y-4 p-6" aria-labelledby="when-heading">
+			<h2 id="when-heading" class="text-label font-emphasis">When</h2>
+			<div>
+				<label class="label" for="trigger">This happens</label>
+				<select id="trigger" name="trigger" class="input" { refresh()... }>
+					for _, o := range v.Triggers {
+						<option value={ o.Value } selected?={ o.Value == v.Trigger }>{ o.Label }</option>
+					}
+				</select>
+			</div>
+			if v.Unit != "" {
+				<div>
+					<label class="label" for="after">For at least ({ v.Unit })</label>
+					<input class="input w-28" type="number" id="after" name="after" min={ itoa(v.MinAfter) } max={ itoa(v.MaxAfter) } value={ v.Form.Value("after") } aria-describedby="after-hint" aria-invalid={ v.Form.Invalid("after") }/>
+					if v.Form.Err("after") != "" {
+						<p class="error" id="after-hint">{ v.Form.Err("after") }</p>
+					} else if v.Unit == "minutes" {
+						<p class="hint" id="after-hint">Counted from when the customer asked for a person, until someone replies.</p>
+					} else {
+						<p class="hint" id="after-hint">Counted from your team's last reply, while the conversation is open.</p>
+					}
+				</div>
+			}
+		</section>
+		<section class="card space-y-4 p-6" aria-labelledby="if-heading">
+			<div>
+				<h2 id="if-heading" class="text-label font-emphasis">If <span class="font-normal text-stone-gray">(all of these)</span></h2>
+				<p class="mt-1 text-body-sm text-stone-gray">Leave empty to run every time.</p>
+			</div>
+			if v.Form.Err("conditions") != "" {
+				<p class="error" role="alert">{ v.Form.Err("conditions") }</p>
+			}
+			if len(v.Conditions) > 0 {
+				<ol class="space-y-3" role="list">
+					for i, c := range v.Conditions {
+						<li class="rounded-lg border border-soft-mist bg-paper-white p-3">
+							@ruleLine("cond", i, c)
+						</li>
+					}
+				</ol>
+			}
+			if v.CanAddIf {
+				<button type="submit" formaction="/settings/automation/editor" name="do" value="add_cond" class="btn btn-secondary" { refresh()... }>Add condition</button>
+			}
+		</section>
+		<section class="card space-y-4 p-6" aria-labelledby="then-heading">
+			<div>
+				<h2 id="then-heading" class="text-label font-emphasis">Then</h2>
+				<p class="mt-1 text-body-sm text-stone-gray">In this order. When a rule moves, assigns or closes a conversation, a note says which rule did it.</p>
+			</div>
+			if v.Form.Err("actions") != "" {
+				<p class="error" role="alert">{ v.Form.Err("actions") }</p>
+			}
+			<ol class="space-y-3" role="list">
+				for i, a := range v.Actions {
+					<li class="rounded-lg border border-soft-mist bg-paper-white p-3">
+						@ruleLine("act", i, a)
+					</li>
+				}
+			</ol>
+			if v.CanAddThen {
+				<button type="submit" formaction="/settings/automation/editor" name="do" value="add_act" class="btn btn-secondary" { refresh()... }>Add action</button>
+			}
+		</section>
+		<div class="flex flex-wrap items-center gap-3">
+			<button type="submit" class="btn btn-primary">
+				if v.ID == "" {
+					Save rule
+				} else {
+					Save changes
+				}
+			</button>
+			<button type="submit" formaction="/settings/automation/editor" name="do" value="test" class="btn btn-secondary" { refresh()... }>Test on recent { testOf(v) }</button>
+		</div>
+		if v.Tested {
+			@ruleTest(v)
+		}
+	</form>
+}
+
+func testOf(v RuleEditorView) string {
+	if v.TestOf != "" {
+		return v.TestOf
+	}
+	return "conversations"
+}
+
+// refresh makes a control redraw the editor in place.
+func refresh() templ.Attributes {
+	return templ.Attributes{
+		"hx-post":    "/settings/automation/editor",
+		"hx-target":  "#rule-editor",
+		"hx-select":  "#rule-editor",
+		"hx-swap":    "outerHTML show:none focus-scroll:false",
+		"hx-include": "#rule-editor",
+	}
+}
+
+templ ruleLine(prefix string, i int, l RuleLine) {
+	<div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+		<div class="grid min-w-0 gap-2 sm:grid-cols-2">
+			<div class={ templ.KV("sm:col-span-2", len(l.Ops) <= 1 && prefix == "cond") }>
+				<label class="sr-only" for={ lineID(prefix, i, "key") }>{ lineLabel(prefix, i) }</label>
+				<select id={ lineID(prefix, i, "key") } name={ prefix + "_key" } class="input" { refresh()... }>
+					for _, o := range l.Keys {
+						<option value={ o.Value } selected?={ o.Value == l.Key }>{ o.Label }</option>
+					}
+				</select>
+			</div>
+			if prefix == "cond" {
+				if len(l.Ops) > 1 {
+					<div>
+						<label class="sr-only" for={ lineID(prefix, i, "op") }>{ lineLabel(prefix, i) }: how to compare</label>
+						<select id={ lineID(prefix, i, "op") } name="cond_op" class="input">
+							for _, o := range l.Ops {
+								<option value={ o.Value } selected?={ o.Value == l.Op }>{ o.Label }</option>
+							}
+						</select>
+					</div>
+				} else {
+					<input type="hidden" name="cond_op" value={ l.Op }/>
+				}
+			}
+			<div class={ templ.KV("sm:col-span-2", prefix == "cond" || l.Kind == "text" || l.Kind == "keywords") }>
+				@lineValue(prefix, i, l)
+			</div>
+		</div>
+		<button type="submit" formaction="/settings/automation/editor" name="do" value={ "del_" + prefix + ":" + itoa(i) } class="btn btn-ghost justify-self-start text-body-sm" aria-label={ "Remove " + lineLabel(prefix, i) } { refresh()... }>Remove</button>
+	</div>
+}
+
+func lineID(prefix string, i int, part string) string { return prefix + "-" + itoa(i) + "-" + part }
+
+func lineLabel(prefix string, i int) string {
+	if prefix == "cond" {
+		return "Condition " + itoa(i+1)
+	}
+	return "Action " + itoa(i+1)
+}
+
+templ lineValue(prefix string, i int, l RuleLine) {
+	switch l.Kind {
+		case "none":
+			<input type="hidden" name={ prefix + "_value" } value=""/>
+		case "keywords", "label":
+			<label class="sr-only" for={ lineID(prefix, i, "value") }>{ lineLabel(prefix, i) }: value</label>
+			<input class="input" type="text" id={ lineID(prefix, i, "value") } name={ prefix + "_value" } value={ l.Value } autocomplete="off" maxlength="300" placeholder={ l.Hint } aria-describedby={ lineID(prefix, i, "hint") }/>
+			<p class="hint" id={ lineID(prefix, i, "hint") }>
+				if l.Kind == "keywords" {
+					Separate words or phrases with commas. Capital letters don't matter.
+				} else {
+					One word, like vip or refund.
+				}
+			</p>
+		case "text":
+			<label class="sr-only" for={ lineID(prefix, i, "value") }>{ lineLabel(prefix, i) }: note</label>
+			<textarea class="input h-auto py-2" rows="2" id={ lineID(prefix, i, "value") } name={ prefix + "_value" } maxlength="500" placeholder={ l.Hint }>{ l.Value }</textarea>
+		default:
+			<label class="sr-only" for={ lineID(prefix, i, "value") }>{ lineLabel(prefix, i) }: value</label>
+			<select class="input" id={ lineID(prefix, i, "value") } name={ prefix + "_value" }>
+				if l.Value == "" {
+					<option value="" selected>Choose…</option>
+				}
+				for _, o := range l.Choices {
+					<option value={ o.Value } selected?={ o.Value == l.Value }>{ o.Label }</option>
+				}
+			</select>
+			if len(l.Choices) == 0 && l.Hint != "" {
+				<p class="hint">{ l.Hint }</p>
+			}
+	}
+}
+
+templ ruleTest(v RuleEditorView) {
+	<section class="card space-y-3 p-6" aria-labelledby="test-heading" aria-live="polite">
+		<h2 id="test-heading" class="text-label font-emphasis">Test result</h2>
+		if len(v.Test) == 0 {
+			<p class="text-body-sm text-stone-gray">There are no { testOf(v) } yet to test on.</p>
+		} else {
+			<p class="text-body-sm">
+				{ itoa(countMatches(v.Test)) } of the { itoa(len(v.Test)) } latest { testOf(v) } meet the conditions now. Nothing was changed.
+			</p>
+			<ul class="divide-y divide-soft-mist border-t border-soft-mist text-body-sm" role="list">
+				for _, t := range v.Test {
+					<li class="flex items-center justify-between gap-3 py-2">
+						<a href={ templ.SafeURL(t.URL) } class="link min-w-0 truncate">{ t.Label }</a>
+						if t.Matches {
+							<span class="status status-ok shrink-0">Would run</span>
+						} else {
+							<span class="shrink-0 text-stone-gray">Wouldn't run</span>
+						}
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+func countMatches(rows []TestRow) int {
+	n := 0
+	for _, r := range rows {
+		if r.Matches {
+			n++
+		}
+	}
+	return n
+}

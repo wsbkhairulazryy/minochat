@@ -22,6 +22,7 @@ var HandoffReasons = map[string]string{
 	"error":           "the assistant couldn't reach Gemini",
 	"agent_took_over": "an agent took over",
 	"turned_off":      "the assistant was turned off",
+	"automation":      "an automation rule asked for a person",
 }
 
 // botEnabled reports whether the assistant answers new conversations on

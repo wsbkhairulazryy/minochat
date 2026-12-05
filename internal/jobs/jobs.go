@@ -18,7 +18,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wsbkhairulazryy/minochat/internal/assistant"
+	"github.com/wsbkhairulazryy/minochat/internal/automation"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
+	"github.com/wsbkhairulazryy/minochat/internal/event"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
 	"github.com/wsbkhairulazryy/minochat/internal/monitor"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
@@ -42,6 +44,7 @@ type Deps struct {
 	Tickets       *ticket.Service
 	Privacy       *privacy.Service
 	Watcher       *monitor.Watcher
+	Automation    *automation.Service
 	// FastPoll checks for new jobs every 50 ms instead of every second (tests).
 	FastPoll bool
 }
@@ -62,6 +65,8 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 	river.AddWorker(workers, &CheckSLAWorker{Tickets: deps.Tickets})
 	river.AddWorker(workers, &RetentionWorker{Privacy: deps.Privacy})
 	river.AddWorker(workers, &HealthCheckWorker{Watcher: deps.Watcher})
+	river.AddWorker(workers, &AutomationEventWorker{Automation: deps.Automation})
+	river.AddWorker(workers, &AutomationScanWorker{Automation: deps.Automation})
 	river.AddWorker(workers, &AssignWaitingWorker{Conversations: deps.Conversations, Queries: deps.Queries})
 
 	cfg := &river.Config{Logger: deps.Log, Workers: workers}
@@ -95,6 +100,11 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 				river.PeriodicInterval(5*time.Minute),
 				func() (river.JobArgs, *river.InsertOpts) { return HealthCheckArgs{}, nil },
 				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(AutomationScanEvery),
+				func() (river.JobArgs, *river.InsertOpts) { return AutomationScanArgs{}, nil },
+				nil,
 			),
 			river.NewPeriodicJob(
 				river.PeriodicInterval(SLACheckEvery),
@@ -518,4 +528,66 @@ func (w *HealthCheckWorker) Work(ctx context.Context, _ *river.Job[HealthCheckAr
 		return nil
 	}
 	return w.Watcher.Check(ctx)
+}
+
+// ---- automation -------------------------------------------------------------------
+
+// AutomationEventArgs is something that happened that rules may react to.
+type AutomationEventArgs struct {
+	Event event.Event `json:"event"`
+}
+
+// Kind names the job in the queue.
+func (AutomationEventArgs) Kind() string { return "automation_event" }
+
+// InsertOpts limits retries: rules record what they did, so a retry only
+// repeats what failed before anything was recorded.
+func (AutomationEventArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 3} }
+
+// AutomationEventWorker runs the rules for an event.
+type AutomationEventWorker struct {
+	river.WorkerDefaults[AutomationEventArgs]
+	Automation *automation.Service
+}
+
+// Work runs the rules.
+func (w *AutomationEventWorker) Work(ctx context.Context, job *river.Job[AutomationEventArgs]) error {
+	if w.Automation == nil {
+		return nil
+	}
+	return w.Automation.Handle(ctx, job.Args.Event)
+}
+
+// AutomationScanArgs runs the timed rules.
+type AutomationScanArgs struct{}
+
+// Kind names the job in the queue.
+func (AutomationScanArgs) Kind() string { return "automation_scan" }
+
+// AutomationScanWorker runs the scan.
+type AutomationScanWorker struct {
+	river.WorkerDefaults[AutomationScanArgs]
+	Automation *automation.Service
+}
+
+// Work scans.
+func (w *AutomationScanWorker) Work(ctx context.Context, _ *river.Job[AutomationScanArgs]) error {
+	if w.Automation == nil {
+		return nil
+	}
+	return w.Automation.Scan(ctx)
+}
+
+// AutomationScanEvery is how often timed rules are checked (tests make it short).
+var AutomationScanEvery = time.Minute
+
+// Automate queues running the rules for an event, as part of tx when given.
+func (q Queue) Automate(ctx context.Context, tx pgx.Tx, ev event.Event) error {
+	var err error
+	if tx != nil {
+		_, err = q.Client.InsertTx(ctx, tx, AutomationEventArgs{Event: ev}, nil)
+	} else {
+		_, err = q.Client.Insert(ctx, AutomationEventArgs{Event: ev}, nil)
+	}
+	return err
 }

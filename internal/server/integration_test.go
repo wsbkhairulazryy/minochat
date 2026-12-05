@@ -30,6 +30,7 @@ import (
 
 	"github.com/wsbkhairulazryy/minochat/internal/assistant"
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/automation"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
@@ -145,6 +146,7 @@ type env struct {
 	files   *storage.Memory
 	privacy *privacy.Service
 	watcher *monitor.Watcher
+	auto    *automation.Service
 }
 
 const testMetricsToken = "test-metrics-token-0123456789"
@@ -204,17 +206,19 @@ func newEnv(t *testing.T) *env {
 	notes := notify.NewService(hub, outbox, "http://minochat.test")
 	convs.SetNotifier(notes)
 	tickets := ticket.NewService(pool, hub, notes, convs, log, clk.now)
+	auto := automation.NewService(pool, convs, tickets, notes, log, clk.now)
 	priv := privacy.NewService(pool, files, log, clk.now)
 	watcher := monitor.NewWatcher(pool, notes, log, 26*time.Hour)
 	jobs.BotDelay = 100 * time.Millisecond
 	jc, err := jobs.NewClient(pool, jobs.Deps{
-		Log: log, Queries: store.New(pool), Conversations: convs, Knowledge: kb, Assistant: bot, Tickets: tickets, FastPoll: true,
+		Log: log, Queries: store.New(pool), Conversations: convs, Knowledge: kb, Assistant: bot, Tickets: tickets, Automation: auto, FastPoll: true,
 	}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	convs.SetQueue(jobs.Queue{Client: jc})
 	kb.SetQueue(jobs.Queue{Client: jc})
+	tickets.SetEmitter(jobs.Queue{Client: jc})
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	if err := jc.Start(jobsCtx); err != nil {
 		t.Fatal(err)
@@ -236,6 +240,7 @@ func newEnv(t *testing.T) *env {
 		Assistant:     bot,
 		Teams:         team.NewService(pool),
 		Tickets:       tickets,
+		Automation:    auto,
 		Privacy:       priv,
 		Watcher:       watcher,
 		Metrics:       monitor.NewMetrics(pool),
@@ -256,7 +261,7 @@ func newEnv(t *testing.T) *env {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub, integ: integ, tickets: tickets, files: files, privacy: priv, watcher: watcher}
+	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub, integ: integ, tickets: tickets, files: files, privacy: priv, watcher: watcher, auto: auto}
 }
 
 // browser is an HTTP client with its own cookies.

@@ -672,6 +672,34 @@ type AuditLog struct {
 	CreatedAt      time.Time  `json:"created_at"`
 }
 
+type AutomationRule struct {
+	ID             uuid.UUID  `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	Name           string     `json:"name"`
+	Enabled        bool       `json:"enabled"`
+	Trigger        string     `json:"trigger"`
+	TriggerAfter   int32      `json:"trigger_after"`
+	Conditions     []byte     `json:"conditions"`
+	Actions        []byte     `json:"actions"`
+	Position       int32      `json:"position"`
+	RunCount       int64      `json:"run_count"`
+	LastRunAt      *time.Time `json:"last_run_at"`
+	CreatedBy      *uuid.UUID `json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+type AutomationRun struct {
+	ID             int64      `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	RuleID         uuid.UUID  `json:"rule_id"`
+	ConversationID *uuid.UUID `json:"conversation_id"`
+	TicketID       *uuid.UUID `json:"ticket_id"`
+	Ok             bool       `json:"ok"`
+	Detail         string     `json:"detail"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
 type BackupRun struct {
 	ID         int64     `json:"id"`
 	FinishedAt time.Time `json:"finished_at"`
@@ -690,6 +718,7 @@ type Contact struct {
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 	LastSeenAt     time.Time `json:"last_seen_at"`
+	Labels         []string  `json:"labels"`
 }
 
 type ContactIdentity struct {
@@ -727,6 +756,7 @@ type Conversation struct {
 	HandedOverAt         *time.Time         `json:"handed_over_at"`
 	FirstAgentReplyAt    *time.Time         `json:"first_agent_reply_at"`
 	CsatRequestedAt      *time.Time         `json:"csat_requested_at"`
+	Labels               []string           `json:"labels"`
 }
 
 type CsatResponse struct {

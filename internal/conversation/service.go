@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
+	"github.com/wsbkhairulazryy/minochat/internal/event"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/notify"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
@@ -54,6 +55,9 @@ type Queue interface {
 	RouteConversation(ctx context.Context, tx pgx.Tx, orgID, convID uuid.UUID, messageID int64) error
 	// AssignWaiting hands out waiting conversations to available agents.
 	AssignWaiting(ctx context.Context, orgID uuid.UUID) error
+	// Automate runs the automation rules for an event, as part of tx (nil:
+	// on its own).
+	Automate(ctx context.Context, tx pgx.Tx, ev event.Event) error
 }
 
 // Service implements the rules.
@@ -332,6 +336,15 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 		}); err != nil {
 			return err
 		}
+		// Automation rules: "a conversation starts" and "a customer writes".
+		if newConversation {
+			if err := s.queue.Automate(ctx, tx, event.Event{Kind: event.ConversationStarted, OrganizationID: o.ID, ConversationID: conv.ID, MessageID: msg.ID}); err != nil {
+				return err
+			}
+		}
+		if err := s.queue.Automate(ctx, tx, event.Event{Kind: event.MessageReceived, OrganizationID: o.ID, ConversationID: conv.ID, MessageID: msg.ID}); err != nil {
+			return err
+		}
 
 		// "#1042": the customer checks on their ticket; answer straight away.
 		if n, ok := ticketLookup(in.Body); ok && in.MediaKind == "" {
@@ -564,6 +577,9 @@ func (s *Service) SetClosed(ctx context.Context, agent store.User, id uuid.UUID,
 	s.publishChange(ctx, c, realtime.EventConversation)
 	if closed {
 		s.askForRating(ctx, c)
+		if s.queue != nil {
+			_ = s.queue.Automate(ctx, nil, event.Event{Kind: event.ConversationClosed, OrganizationID: c.OrganizationID, ConversationID: c.ID})
+		}
 	}
 	if closed && c.AssigneeID != nil && s.queue != nil {
 		// The agent has room for another conversation.

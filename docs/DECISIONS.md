@@ -2,6 +2,22 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 9A defaults: automation rules (5 December 2026)
+
+Chosen while building Phase 9A; change any of them by asking.
+
+| Topic | Default |
+|---|---|
+| Who manages rules | Admins (Settings → Automation); every change is in the audit log |
+| Triggers | A conversation starts; a customer sends a message; a customer has waited for a person X minutes (5–1440); the customer hasn't replied to the team for X hours (1–168); a conversation is closed; a customer rates it; a ticket is opened |
+| Conditions (all must hold) | Message mentions any of some words; channel; business hours; team; assignee; customer label; conversation label; AI answering; rating; ticket priority and category |
+| Actions | Send to a team; assign; add a label; send a saved reply; leave a note; open a ticket; notify (supervisors, whoever has it, its team, or a person); hand over from the AI; close |
+| Safety | Each rule runs at most once per conversation (timed rules once per wait); rule actions don't raise events, so rules can't set each other off; up to 50 rules, 10 conditions and 10 actions each |
+| Testing | "Test on recent conversations" checks the last 20 without changing anything |
+| Activity log | Kept 90 days |
+| Labels | Free text, lower case, up to 10 per customer or conversation; agents edit them in the inbox and on the contact page |
+| Later | Webhooks to other systems (an integrations phase); rule order and "stop other rules" |
+
 ## Phase 8 defaults (5 December 2026)
 
 Chosen while building Phase 8; the items marked **owner** need you.

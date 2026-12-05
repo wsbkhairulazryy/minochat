@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wsbkhairulazryy/minochat/internal/event"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 )
@@ -73,9 +74,11 @@ func (s *Service) recordRating(ctx context.Context, tx pgx.Tx, o store.Organizat
 		return err
 	}
 	if conv.Channel == store.ChannelTypeWhatsapp {
-		return s.queue.SendWhatsApp(ctx, tx, o.ID, msg.ID, nil)
+		if err := s.queue.SendWhatsApp(ctx, tx, o.ID, msg.ID, nil); err != nil {
+			return err
+		}
 	}
-	return nil
+	return s.queue.Automate(ctx, tx, event.Event{Kind: event.RatingReceived, OrganizationID: o.ID, ConversationID: conv.ID, Rating: int(n)})
 }
 
 // askForRating sends the satisfaction question after a conversation is
