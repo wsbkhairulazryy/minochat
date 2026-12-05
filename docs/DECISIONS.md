@@ -2,6 +2,24 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 6 defaults (5 December 2026)
+
+Chosen while building Phase 6; change any of them by asking.
+
+| Topic | Default |
+|---|---|
+| Numbers | Per company, from #1001 |
+| Statuses | Open, Waiting on customer, Resolved, Closed. Resolved tickets close by themselves after 3 days |
+| Priorities and targets | Counted in **business hours** (Mon–Fri 10:00–17:00). First reply / solved: Urgent 1 h / 4 h, High 2 h / 8 h, Normal 4 h / 3 days, Low 8 h / 5 days. Admins change them in Settings → Tickets |
+| What counts as the first reply | A reply to the customer in the ticket's conversation, a comment, or moving the ticket on (waiting, resolved) |
+| Waiting on the customer | Pauses the solve target; the time is added back when the ticket is opened again |
+| Alerts | The owner (or the team, if nobody owns it) is told 30 minutes before a target; a missed target is emailed to them and to supervisors and admins |
+| Notifications | The bell in the header for tickets and conversations given to you, comments on your tickets, and targets; email only for assignments and missed targets |
+| Comments | For the team only; the customer is written to in the conversation |
+| Telling the customer | Optional when opening a ticket from a conversation; always when it's resolved. In English and Malay. On WhatsApp only within the 24-hour window |
+| Customer lookup | The customer sends "#1001" (or "ticket 1001", "semak tiket #1001") on WhatsApp or the website chat and gets the status at once. Only their own tickets |
+| Categories | Admins add them; a suggested set is one click away |
+
 ## Phase 5 defaults (5 December 2026)
 
 Chosen while building Phase 5, following decision 16 (routing by question);

@@ -25,6 +25,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/team"
+	"github.com/wsbkhairulazryy/minochat/internal/ticket"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 	"github.com/wsbkhairulazryy/minochat/web"
 	"github.com/wsbkhairulazryy/minochat/web/templates"
@@ -69,6 +70,7 @@ type Deps struct {
 	Knowledge     *knowledge.Service
 	Assistant     *assistant.Service
 	Teams         *team.Service
+	Tickets       *ticket.Service
 	Hub           realtime.Hub
 	Limiter       ratelimit.Limiter
 	// BaseURL is this app's public address, used in the widget embed code.
@@ -176,6 +178,15 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/inbox/{id}/replies", s.handleRepliesPicker)
 			r.Post("/account/availability", s.handleAvailability)
 
+			r.Get("/tickets", s.handleTickets)
+			r.Get("/tickets/new", s.handleTicketNew)
+			r.Post("/tickets", s.handleTicketCreate)
+			r.Get("/tickets/{number}", s.handleTicket)
+			r.Post("/tickets/{number}", s.handleTicketUpdate)
+			r.Post("/tickets/{number}/comments", s.handleTicketComment)
+			r.Get("/notifications", s.handleNotifications)
+			r.Get("/notifications/badge", s.handleNotificationBadge)
+
 			r.Get("/replies", s.handleSavedReplies)
 			r.Group(func(r chi.Router) {
 				r.Use(s.require(auth.PermRepliesManage))
@@ -244,6 +255,11 @@ func (s *Server) Routes() http.Handler {
 				r.Post("/settings/teams/{id}", s.handleTeamSave)
 				r.Post("/settings/teams/{id}/delete", s.handleTeamDelete)
 				r.Post("/settings/routing", s.handleRoutingSave)
+				r.Get("/settings/tickets", s.handleTicketSettings)
+				r.Post("/settings/tickets/targets", s.handleTicketTargets)
+				r.Post("/settings/tickets/categories", s.handleTicketCategoryAdd)
+				r.Post("/settings/tickets/categories/suggested", s.handleTicketCategoriesSuggested)
+				r.Post("/settings/tickets/categories/{id}/delete", s.handleTicketCategoryDelete)
 				r.Post("/settings/ai/gemini", s.handleGeminiSave)
 				r.Post("/settings/ai/bot", s.handleAIBotSave)
 				r.Get("/settings/integrations", s.handleIntegrations)

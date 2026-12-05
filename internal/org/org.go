@@ -318,3 +318,82 @@ func (s *Service) UpdateAI(ctx context.Context, actor store.User, current store.
 	})
 	return updated, err
 }
+
+// ---- business-hours arithmetic (SLA targets) -------------------------------------
+
+// businessWindow returns the business hours on t's local day, if it's a
+// business day.
+func businessWindow(o store.Organization, day time.Time) (open, close time.Time, ok bool) {
+	wd := int16(day.Weekday())
+	if wd == 0 {
+		wd = 7
+	}
+	if !slices.Contains(o.BusinessDays, wd) || o.BusinessCloseMinute <= o.BusinessOpenMinute {
+		return time.Time{}, time.Time{}, false
+	}
+	y, m, d := day.Date()
+	midnight := time.Date(y, m, d, 0, 0, 0, 0, day.Location())
+	return midnight.Add(time.Duration(o.BusinessOpenMinute) * time.Minute),
+		midnight.Add(time.Duration(o.BusinessCloseMinute) * time.Minute), true
+}
+
+// AddBusinessMinutes returns when n minutes of business hours have passed
+// after start. With no business hours at all it counts calendar time.
+func AddBusinessMinutes(o store.Organization, start time.Time, n int) time.Time {
+	if n <= 0 {
+		return start
+	}
+	if len(o.BusinessDays) == 0 || o.BusinessCloseMinute <= o.BusinessOpenMinute {
+		return start.Add(time.Duration(n) * time.Minute)
+	}
+	loc := Location(o.Timezone)
+	t := start.In(loc)
+	remaining := time.Duration(n) * time.Minute
+	for i := 0; i < 3660; i++ { // ten years of days at most
+		if open, close, ok := businessWindow(o, t); ok {
+			if t.Before(open) {
+				t = open
+			}
+			if t.Before(close) {
+				if avail := close.Sub(t); remaining <= avail {
+					return t.Add(remaining)
+				} else {
+					remaining -= avail
+				}
+			}
+		}
+		y, m, d := t.Date()
+		t = time.Date(y, m, d+1, 0, 0, 0, 0, loc)
+	}
+	return start.Add(time.Duration(n) * time.Minute)
+}
+
+// BusinessMinutesBetween counts the business-hours minutes from a to b.
+func BusinessMinutesBetween(o store.Organization, a, b time.Time) int {
+	if !b.After(a) {
+		return 0
+	}
+	if len(o.BusinessDays) == 0 || o.BusinessCloseMinute <= o.BusinessOpenMinute {
+		return int(b.Sub(a) / time.Minute)
+	}
+	loc := Location(o.Timezone)
+	t, end := a.In(loc), b.In(loc)
+	var total time.Duration
+	for i := 0; i < 3660 && t.Before(end); i++ {
+		if open, close, ok := businessWindow(o, t); ok {
+			from, to := t, end
+			if from.Before(open) {
+				from = open
+			}
+			if to.After(close) {
+				to = close
+			}
+			if to.After(from) {
+				total += to.Sub(from)
+			}
+		}
+		y, m, d := t.Date()
+		t = time.Date(y, m, d+1, 0, 0, 0, 0, loc)
+	}
+	return int(total / time.Minute)
+}

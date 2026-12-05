@@ -391,7 +391,7 @@ func KnowledgePage(v KnowledgeView) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if v.Processing {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, " hx-get=\"/knowledge/list\" hx-trigger=\"every 2s\" hx-swap=\"outerHTML\" hx-select=\"#kb-list\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, " hx-get=\"/knowledge/list\" hx-trigger=\"every 2s\" hx-swap=\"outerHTML\" hx-select=\"#kb-list\" hx-disinherit=\"*\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

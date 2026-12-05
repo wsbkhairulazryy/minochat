@@ -91,6 +91,16 @@ command line: `GEMINI_LIVE=1 GEMINI_API_KEY=... go test -run Live ./internal/gem
    **Saved replies**), switch to **Note for your team** for internal notes,
    try **Suggest a reply** and **Summarise**, or **Hand back to Mino**.
 
+### Trying tickets
+
+1. **Settings → Tickets → Add suggested categories** (and adjust the targets).
+2. In a conversation, click **New ticket**: the subject and details come from
+   the conversation, and the customer can be told the number.
+3. From the customer's side (widget or WhatsApp simulator), send **#1001** to
+   get the ticket's status.
+4. Tickets have comments, history and targets; the **bell** shows what needs
+   you, and missed targets are emailed.
+
 Run `make help` for every command.
 
 ## Dev services

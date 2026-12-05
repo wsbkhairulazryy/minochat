@@ -108,6 +108,15 @@ type ConversationView struct {
 	SummaryAt   string
 	// The contact's real name ("" for an anonymous visitor), for saved replies.
 	ContactName string
+	// The contact's tickets.
+	Tickets []TicketLink
+}
+
+// TicketLink is a ticket shown beside a conversation.
+type TicketLink struct {
+	Number  string
+	Subject string
+	Status  string
 }
 
 // TemplateOption is an approved WhatsApp template.
@@ -390,6 +399,7 @@ templ ConversationHeader(view string, c ConversationView) {
 						<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Hand back to { c.BotName }</button>
 					</form>
 				}
+				<a href={ templ.SafeURL("/tickets/new?conversation=" + c.ID) } class="btn btn-ghost h-9 border border-soft-mist">New ticket</a>
 				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + closeAction(c.Closed)) }>
 					<input type="hidden" name="view" value={ view }/>
 					if c.Closed {
@@ -856,6 +866,24 @@ templ contactPanel(c ConversationView) {
 			@Field(c.ContactForm, FieldOpts{Name: "email", Label: "Email", Type: "email", Autocomplete: "off"})
 			<button type="submit" class="btn btn-secondary h-9">Save contact</button>
 		</form>
+		<h2 class="mt-8 font-emphasis">Tickets</h2>
+		if len(c.Tickets) == 0 {
+			<p class="mt-1 text-body-sm text-stone-gray">None yet. Use New ticket for anything that needs follow-up.</p>
+		} else {
+			<ul class="mt-3 space-y-2">
+				for _, t := range c.Tickets {
+					<li>
+						<a href={ templ.SafeURL("/tickets/" + t.Number) } class="block rounded-lg border border-soft-mist bg-paper-white px-3 py-2 text-body-sm hover:border-ink-charcoal/30">
+							<span class="flex justify-between gap-2 text-caption text-stone-gray">
+								<span class="tabular-nums">#{ t.Number }</span>
+								<span>{ t.Status }</span>
+							</span>
+							<span class="mt-0.5 block truncate">{ t.Subject }</span>
+						</a>
+					</li>
+				}
+			</ul>
+		}
 		<h2 class="mt-8 font-emphasis">Conversations</h2>
 		<ul class="mt-3 space-y-2">
 			for _, p := range c.Previous {

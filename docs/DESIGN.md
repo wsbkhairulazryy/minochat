@@ -74,8 +74,11 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
 
 - From 1280px (`xl`) the header shows every section in a row. Below that it
   shows Inbox (with its count) and a **Menu** button that opens the rest.
-- Order: daily work first (Inbox, Contacts, Knowledge), then admin (Users,
-  Audit log, System status, Settings).
+- Order: daily work first (Inbox, Tickets, Contacts, Knowledge, Saved
+  replies), then Users and Settings. Audit log and System status live in the
+  account menu. The bell (notifications) sits next to the account menu.
+- On phones the Menu button and bell are icons only (with screen-reader
+  labels), so the header fits 375px.
 - Header menus are `<details>`; `app.js` closes them on Escape or a click outside.
 - The avatar carries a small dot: green (`success`) when the person is
   Available for chats, grey when Away. The account menu switches it, with
@@ -98,4 +101,7 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
 - Scrolling areas (the message thread, code blocks) get `tabindex="0"` and a
   label so keyboard users can scroll them, and a solid background (a
   see-through background on a scrolling area can leave smears while scrolling).
+- A live-refreshing wrapper (`hx-get` + `hx-select`/`hx-target`) that contains
+  forms or links needs `hx-disinherit="*"`, or the forms inherit its swap and
+  only part of the page changes after saving.
 - Build new screens from these classes. Add a new component here and to the style guide before using it in several places.

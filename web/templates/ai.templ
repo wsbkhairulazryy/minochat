@@ -149,7 +149,7 @@ templ KnowledgePage(v KnowledgeView) {
 				<h2 id="docs-heading" class="sr-only">Documents</h2>
 				<div id="kb-list" class="card overflow-x-auto p-0"
 					if v.Processing {
-						hx-get="/knowledge/list" hx-trigger="every 2s" hx-swap="outerHTML" hx-select="#kb-list"
+						hx-get="/knowledge/list" hx-trigger="every 2s" hx-swap="outerHTML" hx-select="#kb-list" hx-disinherit="*"
 					}
 				>
 					@kbList(v)

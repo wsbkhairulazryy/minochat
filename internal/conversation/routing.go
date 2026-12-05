@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wsbkhairulazryy/minochat/internal/notify"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 )
@@ -50,6 +51,7 @@ func (s *Service) AssignWaiting(ctx context.Context, orgID uuid.UUID) (int, erro
 		conv uuid.UUID
 	}
 	var assigned []done
+	batch := &notify.Batch{}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		// One assigner per company at a time, so counts stay right.
@@ -80,12 +82,18 @@ func (s *Service) AssignWaiting(ctx context.Context, orgID uuid.UUID) (int, erro
 			if err := note(ctx, q, orgID, w.ID, nil, "Assigned to "+agent.Name+" automatically."); err != nil {
 				return err
 			}
+			if err := s.notifyAssigned(ctx, tx, batch, orgID, agent.ID, nil, w.ID, ""); err != nil {
+				return err
+			}
 			assigned = append(assigned, done{w.ID})
 		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
+	}
+	if s.notify != nil {
+		s.notify.Publish(ctx, batch)
 	}
 	for _, a := range assigned {
 		s.hub.Publish(ctx, realtime.EventConversation, realtime.ConvTopic(a.conv.String()))
@@ -234,4 +242,20 @@ func (s *Service) CheckIn(ctx context.Context, u store.User) error {
 		return s.queue.AssignWaiting(ctx, u.OrganizationID)
 	}
 	return nil
+}
+
+// notifyAssigned tells someone a conversation is now theirs (the bell only).
+func (s *Service) notifyAssigned(ctx context.Context, tx pgx.Tx, b *notify.Batch, orgID, userID uuid.UUID, by *uuid.UUID, convID uuid.UUID, name string) error {
+	if s.notify == nil {
+		return nil
+	}
+	u, err := store.New(tx).GetUserByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	body := "A waiting conversation was assigned to you."
+	if name != "" {
+		body = "The conversation with " + name + " was assigned to you."
+	}
+	return s.notify.Send(ctx, tx, b, orgID, []store.User{u}, by, notify.Note{Body: body, URL: "/inbox/" + convID.String() + "?view=mine"})
 }

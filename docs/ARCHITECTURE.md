@@ -225,6 +225,32 @@ customer needs a person (handover, or a message with the assistant off)
 - **Inbox:** rows show the team; the Teams menu lists one team's queue
   (`?view=team:<id>`, or `team:none` for the general queue).
 
+## Tickets (Phase 6)
+
+```
+conversation ──► New ticket (subject, priority, category, team, owner) ──► tickets #1001
+   targets: first reply and solved, in business minutes (org.AddBusinessMinutes)
+River "check_sla" every minute ──► 30 min before: warn owner (bell)
+                                ──► missed: history entry, bell + email to owner and supervisors
+                                ──► resolved for 3 days: closed
+customer sends "#1001" ──► answered at once from their own tickets (no AI, no queue)
+```
+
+- **Tables:** `tickets` (numbered per company from `organizations.ticket_seq`),
+  `ticket_events` (comments and every change, shown as Activity),
+  `ticket_categories`, `sla_policies` (one row per priority; missing rows use
+  the defaults) and `notifications` (the bell).
+- **SLA:** due times are stored on the ticket. Changing the priority
+  recalculates them from when it was opened; *Waiting on customer* pauses the
+  solve target and adds the paused business time back.
+- **Notifications:** `notify.Service` stores them in the same transaction as
+  the change, emails the urgent ones through the job queue, and tells the
+  person's browser on the `user:<id>` topic. Conversations given to an agent
+  (automatically or by a supervisor) notify too.
+- **Live pages:** the ticket list and a ticket's activity refresh on the
+  `ticket` event. Live wrappers use `hx-disinherit="*"` so the forms inside
+  them keep normal page navigation.
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -239,7 +265,7 @@ customer needs a person (handover, or a message with the assistant off)
 | 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | Done |
 | 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | Done (with simulator; real Meta number pending) |
 | 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | Done (Gemini free tier, fictional knowledge) |
-| 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | **Done** (routing by topic with Gemini) |
-| 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | |
+| 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | Done (routing by topic with Gemini) |
+| 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | **Done** |
 | 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | |
 | 8. Go-live | Backups, monitoring, data-protection (PDPA) tooling, load test, deploy pipeline | |

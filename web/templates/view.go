@@ -66,15 +66,17 @@ type Nav string
 
 // Sections of the app.
 const (
-	NavInbox     Nav = "inbox"
-	NavContacts  Nav = "contacts"
-	NavUsers     Nav = "users"
-	NavAudit     Nav = "audit"
-	NavStatus    Nav = "status"
-	NavAccount   Nav = "account"
-	NavSettings  Nav = "settings"
-	NavKnowledge Nav = "knowledge"
-	NavReplies   Nav = "replies"
+	NavInbox         Nav = "inbox"
+	NavContacts      Nav = "contacts"
+	NavUsers         Nav = "users"
+	NavAudit         Nav = "audit"
+	NavStatus        Nav = "status"
+	NavAccount       Nav = "account"
+	NavSettings      Nav = "settings"
+	NavKnowledge     Nav = "knowledge"
+	NavReplies       Nav = "replies"
+	NavTickets       Nav = "tickets"
+	NavNotifications Nav = "notifications"
 )
 
 // Form holds submitted values and their errors for re-displaying a form.

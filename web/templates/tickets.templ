@@ -1,0 +1,483 @@
+package templates
+
+import "net/url"
+
+// TicketCounts are the tickets in each list view.
+type TicketCounts struct {
+	Mine       int64
+	Unassigned int64
+	Open       int64
+	Breached   int64
+}
+
+// TicketRow is one ticket in the list.
+type TicketRow struct {
+	Number   string
+	Subject  string
+	Contact  string
+	Category string
+	Status   string // label
+	Priority string // label
+	Urgent   bool   // urgent or high: shown with weight
+	Assignee string
+	Target   SLALabel
+}
+
+// SLALabel describes where a ticket stands against its targets.
+type SLALabel struct {
+	Text   string // "Reply due in 40 min", "Missed reply target"
+	Missed bool
+	Soon   bool // due within the hour
+}
+
+// TicketListView is the tickets page.
+type TicketListView struct {
+	View   string
+	Search string
+	Counts TicketCounts
+	Rows   []TicketRow
+}
+
+templ TicketsPage(v TicketListView) {
+	@AppLayout("Tickets", NavTickets) {
+		<div id="tickets" hx-get={ ticketsURL(v.View, v.Search) } hx-trigger="live:ticket from:body" hx-select="#tickets" hx-swap="outerHTML" hx-disinherit="*">
+			@PageHeader("Tickets", "Customer issues that take more than one conversation, with targets for replying and solving them.") {
+				<a href="/tickets/new" class="btn btn-primary">New ticket</a>
+			}
+			<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+				<nav class="flex flex-wrap gap-1" aria-label="Ticket views">
+					@ticketTab(v, "mine", "Mine", v.Counts.Mine)
+					@ticketTab(v, "unassigned", "Unassigned", v.Counts.Unassigned)
+					@ticketTab(v, "open", "All open", v.Counts.Open)
+					@ticketTab(v, "breached", "Missed target", v.Counts.Breached)
+					@ticketTab(v, "done", "Resolved and closed", -1)
+				</nav>
+				<form method="get" action="/tickets" class="flex w-full gap-2 sm:w-auto" role="search">
+					<input type="hidden" name="view" value={ v.View }/>
+					<label for="q" class="sr-only">Search tickets</label>
+					<input id="q" name="q" type="search" value={ v.Search } placeholder="Number or subject" class="input min-w-0 flex-1 sm:w-56"/>
+					<button type="submit" class="btn btn-secondary">Search</button>
+				</form>
+			</div>
+			if len(v.Rows) == 0 {
+				<div class="card p-8 text-stone-gray">
+					if v.Search != "" {
+						No tickets match "{ v.Search }".
+					} else if v.View == "mine" {
+						No open tickets are assigned to you.
+					} else if v.View == "breached" {
+						No open ticket has missed a target.
+					} else {
+						No tickets here yet. Open one from a conversation in the inbox, or with New ticket.
+					}
+				</div>
+			} else {
+				<div class="card overflow-x-auto p-0">
+					<table class="table-stack w-full text-left text-body-sm">
+						<thead class="border-b border-soft-mist text-stone-gray">
+							<tr>
+								<th scope="col" class="px-4 py-3 font-emphasis">Ticket</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Status</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Priority</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Assigned to</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Target</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-soft-mist">
+							for _, r := range v.Rows {
+								<tr>
+									<td class="px-4 py-3">
+										<a href={ templ.SafeURL("/tickets/" + r.Number) } class="inline-block py-1 hover:underline sm:py-0">
+											<span class="tabular-nums text-stone-gray">#{ r.Number }</span>
+											<span class="font-emphasis">{ r.Subject }</span>
+										</a>
+										<p class="text-caption text-stone-gray">
+											{ firstOr(r.Contact, "No customer") }
+											if r.Category != "" {
+												· { r.Category }
+											}
+										</p>
+									</td>
+									<td class="px-4 py-3" data-label="Status">{ r.Status }</td>
+									<td class={ "px-4 py-3", templ.KV("font-emphasis", r.Urgent) } data-label="Priority">{ r.Priority }</td>
+									<td class="px-4 py-3" data-label="Assigned to">{ firstOr(r.Assignee, "Nobody") }</td>
+									<td class="px-4 py-3">@slaText(r.Target)</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	}
+}
+
+func ticketsURL(view, q string) string {
+	return "/tickets?" + url.Values{"view": {view}, "q": {q}}.Encode()
+}
+
+templ slaText(l SLALabel) {
+	if l.Missed {
+		<span class="status status-down">{ l.Text }</span>
+	} else if l.Soon {
+		<span class="status status-neutral">{ l.Text }</span>
+	} else {
+		<span class="text-stone-gray">{ l.Text }</span>
+	}
+}
+
+templ ticketTab(v TicketListView, view, label string, count int64) {
+	<a
+		href={ templ.SafeURL("/tickets?view=" + view) }
+		class={ "flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-body-sm",
+			templ.KV("bg-lilac-mist font-emphasis", v.View == view), templ.KV("hover:bg-ink-charcoal/5", v.View != view) }
+		if v.View == view {
+			aria-current="page"
+		}
+	>
+		{ label }
+		if count > 0 {
+			<span class="tabular-nums text-stone-gray">{ i64toa(count) }</span>
+		}
+	</a>
+}
+
+// TicketFormView is the new-ticket form.
+type TicketFormView struct {
+	Form           Form
+	Priorities     []Option
+	Categories     []Option
+	Teams          []Option
+	People         []Option
+	ConversationID string
+	ContactName    string
+}
+
+templ TicketNewPage(v TicketFormView) {
+	@AppLayout("New ticket", NavTickets) {
+		if v.ConversationID != "" {
+			@BackLink("/inbox/"+v.ConversationID+"?view=all", "Conversation")
+		} else {
+			@BackLink("/tickets", "Tickets")
+		}
+		@PageHeader("New ticket", ticketFormIntro(v.ContactName))
+		<form method="post" action="/tickets" class="card max-w-3xl space-y-5 p-6" novalidate>
+			@FormError(v.Form)
+			if v.ConversationID != "" {
+				<input type="hidden" name="conversation" value={ v.ConversationID }/>
+			}
+			@Field(v.Form, FieldOpts{Name: "subject", Label: "Subject", Required: true, MaxLength: 200, Autocomplete: "off", Autofocus: true, Hint: "What needs solving, in a few words."})
+			<div>
+				<label class="label" for="description">Details</label>
+				<textarea id="description" name="description" rows="5" maxlength="10000" class="input h-auto py-2" aria-describedby="description-hint">{ v.Form.Value("description") }</textarea>
+				<p class="hint" id="description-hint">What the customer needs and what's been tried. Only your team sees this.</p>
+			</div>
+			<div class="grid gap-5 sm:grid-cols-2">
+				@selectField(v.Form, "priority", "Priority", v.Priorities, "")
+				@selectField(v.Form, "category", "Category", v.Categories, "None")
+				@selectField(v.Form, "team", "Team", v.Teams, "None")
+				@selectField(v.Form, "assignee", "Assigned to", v.People, "Nobody")
+			</div>
+			if v.ConversationID != "" {
+				<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-soft-mist p-3 text-body-sm has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40">
+					<input type="checkbox" name="tell_customer" value="1" class="mt-0.5 h-4 w-4 shrink-0 accent-midnight-wine" checked?={ v.Form.Value("tell_customer") == "1" }/>
+					<span>
+						<span class="font-emphasis">Tell the customer the ticket number</span><br/>
+						<span class="text-stone-gray">Sent in the conversation, in English and Malay, with how to check on it (send #number). On WhatsApp, only within the 24-hour window.</span>
+					</span>
+				</label>
+			}
+			<button type="submit" class="btn btn-primary">Open ticket</button>
+		</form>
+	}
+}
+
+func ticketFormIntro(contact string) string {
+	if contact == "" {
+		return ""
+	}
+	return "For " + contact + ", from their conversation."
+}
+
+// selectField is a labelled select with its error.
+templ selectField(f Form, name, label string, opts []Option, none string) {
+	<div>
+		<label class="label" for={ name }>{ label }</label>
+		<select id={ name } name={ name } class="input" aria-invalid={ f.Invalid(name) }>
+			if none != "" {
+				<option value="" selected?={ f.Value(name) == "" }>{ none }</option>
+			}
+			for _, o := range opts {
+				<option value={ o.Value } selected?={ f.Value(name) == o.Value }>{ o.Label }</option>
+			}
+		</select>
+		if f.Err(name) != "" {
+			<p class="error">{ f.Err(name) }</p>
+		}
+	</div>
+}
+
+// TicketEventView is one entry in the ticket's history.
+type TicketEventView struct {
+	Kind   string // created, comment, change, sla, customer
+	Author string
+	Body   string
+	Time   string
+}
+
+// TicketView is a ticket's page.
+type TicketView struct {
+	Number       string
+	Subject      string
+	Description  string
+	Status       string // label
+	Contact      string
+	ContactID    string
+	Conversation string // id
+	CreatedBy    string
+	Created      string
+	FirstReply   SLALabel
+	Resolution   SLALabel
+	Events       []TicketEventView
+	Form         Form // properties
+	CommentForm  Form
+	Statuses     []Option
+	Priorities   []Option
+	Categories   []Option
+	Teams        []Option
+	People       []Option
+}
+
+templ TicketPage(v TicketView) {
+	@AppLayout("#"+v.Number+" "+v.Subject, NavTickets) {
+		<div id="ticket" hx-get={ "/tickets/" + v.Number } hx-trigger="live:ticket from:body" hx-select="#ticket-activity" hx-target="#ticket-activity" hx-swap="outerHTML" hx-disinherit="*">
+			@BackLink("/tickets", "Tickets")
+			<div class="mb-8">
+				<p class="text-body-sm text-stone-gray tabular-nums">Ticket #{ v.Number } · { v.Status }</p>
+				<h1 class="mt-1 text-heading-sm">{ v.Subject }</h1>
+				<p class="mt-2 text-body-sm text-stone-gray">
+					Opened { v.Created }
+					if v.CreatedBy != "" {
+						by { v.CreatedBy }
+					}
+					if v.Contact != "" {
+						· for <a href={ templ.SafeURL("/contacts/" + v.ContactID) } class="link">{ v.Contact }</a>
+					}
+					if v.Conversation != "" {
+						· <a href={ templ.SafeURL("/inbox/" + v.Conversation + "?view=all") } class="link">Open the conversation</a>
+					}
+				</p>
+			</div>
+			<div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+				<div class="min-w-0 space-y-6">
+					if v.Description != "" {
+						<section class="card p-6" aria-labelledby="details-heading">
+							<h2 id="details-heading" class="font-emphasis">Details</h2>
+							<p class="mt-2 whitespace-pre-line break-words">{ v.Description }</p>
+						</section>
+					}
+					<section class="card p-6" aria-labelledby="activity-heading">
+						<h2 id="activity-heading" class="font-emphasis">Activity</h2>
+						@TicketActivity(v)
+						@commentForm(v)
+					</section>
+				</div>
+				<aside class="space-y-6" aria-label="Ticket details">
+					<section class="card p-6" aria-labelledby="targets-heading">
+						<h2 id="targets-heading" class="font-emphasis">Targets</h2>
+						<dl class="mt-3 space-y-2 text-body-sm">
+							<div>
+								<dt class="text-stone-gray">First reply</dt>
+								<dd>@slaText(v.FirstReply)</dd>
+							</div>
+							<div>
+								<dt class="text-stone-gray">Solved</dt>
+								<dd>@slaText(v.Resolution)</dd>
+							</div>
+						</dl>
+						<p class="mt-3 text-caption text-stone-gray">Counted in business hours. Waiting on the customer pauses the solve target.</p>
+					</section>
+					<form method="post" action={ templ.SafeURL("/tickets/" + v.Number) } class="card space-y-4 p-6" novalidate>
+						<h2 class="font-emphasis">Ticket</h2>
+						@FormError(v.Form)
+						@Field(v.Form, FieldOpts{Name: "subject", Label: "Subject", Required: true, MaxLength: 200, Autocomplete: "off"})
+						@selectField(v.Form, "status", "Status", v.Statuses, "")
+						@selectField(v.Form, "priority", "Priority", v.Priorities, "")
+						@selectField(v.Form, "category", "Category", v.Categories, "None")
+						@selectField(v.Form, "team", "Team", v.Teams, "None")
+						@selectField(v.Form, "assignee", "Assigned to", v.People, "Nobody")
+						<button type="submit" class="btn btn-primary w-full">Save changes</button>
+					</form>
+				</aside>
+			</div>
+		</div>
+	}
+}
+
+// TicketActivity is the history; it refreshes live.
+templ TicketActivity(v TicketView) {
+	<ol id="ticket-activity" class="mt-4 space-y-4">
+		for _, e := range v.Events {
+			<li class="flex gap-3">
+				<span class={ "mt-2 h-2 w-2 shrink-0 rounded-full", templ.KV("bg-midnight-wine", e.Kind == "comment"), templ.KV("bg-danger", e.Kind == "sla"), templ.KV("bg-soft-mist", e.Kind != "comment" && e.Kind != "sla") } aria-hidden="true"></span>
+				<div class="min-w-0 flex-1">
+					<p class="text-caption text-stone-gray">
+						{ firstOr(e.Author, "MinoChat") } · { e.Time }
+						if e.Kind == "comment" {
+							· comment
+						}
+					</p>
+					if e.Kind == "comment" {
+						<p class="mt-1 whitespace-pre-line break-words rounded-lg border border-soft-mist bg-warm-parchment px-3 py-2">{ e.Body }</p>
+					} else if e.Kind == "sla" {
+						<p class="mt-0.5 font-emphasis text-danger">{ e.Body }</p>
+					} else {
+						<p class="mt-0.5 text-body-sm">{ e.Body }</p>
+					}
+				</div>
+			</li>
+		}
+	</ol>
+}
+
+templ commentForm(v TicketView) {
+	<form method="post" action={ templ.SafeURL("/tickets/" + v.Number + "/comments") } class="mt-6 border-t border-soft-mist pt-6" novalidate>
+		<label for="comment" class="label">Add a comment</label>
+		<textarea id="comment" name="body" rows="3" maxlength="10000" class="input h-auto py-2" aria-describedby="comment-hint" aria-invalid={ v.CommentForm.Invalid("body") }>{ v.CommentForm.Value("body") }</textarea>
+		if v.CommentForm.Err("body") != "" {
+			<p class="error" id="comment-hint">{ v.CommentForm.Err("body") }</p>
+		} else {
+			<p class="hint" id="comment-hint">For your team only. To write to the customer, use the conversation.</p>
+		}
+		<button type="submit" class="btn btn-secondary mt-3">Add comment</button>
+	</form>
+}
+
+// NotificationView is one notification.
+type NotificationView struct {
+	Body   string
+	URL    string
+	Time   string
+	Unread bool
+}
+
+templ NotificationsPage(list []NotificationView) {
+	@AppLayout("Notifications", NavNotifications) {
+		@PageHeader("Notifications", "Tickets and conversations that need you. Missed targets are emailed too.")
+		if len(list) == 0 {
+			<div class="card max-w-3xl p-8 text-stone-gray">Nothing yet. You'll hear here when a ticket or conversation is given to you, or a target is close.</div>
+		} else {
+			<ul class="card max-w-3xl divide-y divide-soft-mist p-0" role="list">
+				for _, n := range list {
+					<li>
+						<a href={ templ.SafeURL(n.URL) } class="flex items-start gap-3 px-5 py-4 hover:bg-warm-parchment">
+							<span class={ "mt-2 h-2 w-2 shrink-0 rounded-full", templ.KV("bg-royal-violet", n.Unread), templ.KV("bg-transparent", !n.Unread) } aria-hidden="true"></span>
+							<span class="min-w-0 flex-1">
+								<span class={ "block break-words", templ.KV("font-emphasis", n.Unread) }>
+									if n.Unread {
+										<span class="sr-only">New: </span>
+									}
+									{ n.Body }
+								</span>
+								<span class="text-caption text-stone-gray">{ n.Time }</span>
+							</span>
+						</a>
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// TicketSettingsView is Settings → Tickets.
+type TicketSettingsView struct {
+	Categories   []Option
+	CategoryForm Form
+	Targets      []TargetRow
+	TargetError  string
+}
+
+// TargetRow is one priority's SLA targets, in hours.
+type TargetRow struct {
+	Priority      string
+	Label         string
+	FirstResponse string
+	Resolution    string
+}
+
+templ TicketSettingsPage(v TicketSettingsView) {
+	@AppLayout("Ticket settings", NavSettings) {
+		@PageHeader("Settings", "These apply to everyone at your company.")
+		@SettingsTabs("tickets")
+		<div class="grid max-w-3xl grid-cols-1 gap-6">
+			<section class="card space-y-5 p-6" aria-labelledby="targets-heading">
+				<div>
+					<h2 id="targets-heading" class="text-label font-emphasis">Targets (SLA)</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">
+						How soon tickets get a first reply and are solved, in business hours. The owner is warned 30 minutes before; a missed target emails them and the supervisors. New tickets and priority changes use these.
+					</p>
+				</div>
+				<form method="post" action="/settings/tickets/targets" class="space-y-4" novalidate>
+					if v.TargetError != "" {
+						<div class="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-body-sm text-danger" role="alert">{ v.TargetError }</div>
+					}
+					<table class="w-full text-left text-body-sm">
+						<thead class="text-stone-gray">
+							<tr>
+								<th scope="col" class="pb-2 font-emphasis">Priority</th>
+								<th scope="col" class="pb-2 font-emphasis">First reply (hours)</th>
+								<th scope="col" class="pb-2 font-emphasis">Solved (hours)</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, t := range v.Targets {
+								<tr>
+									<th scope="row" class="py-1.5 pr-3 font-book">{ t.Label }</th>
+									<td class="py-1.5 pr-3">
+										<input class="input w-24" type="number" min="0.25" step="0.25" name={ "first_" + t.Priority } value={ t.FirstResponse } aria-label={ t.Label + ": first reply, in hours" }/>
+									</td>
+									<td class="py-1.5">
+										<input class="input w-24" type="number" min="0.25" step="0.25" name={ "solve_" + t.Priority } value={ t.Resolution } aria-label={ t.Label + ": solved, in hours" }/>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+					<button type="submit" class="btn btn-primary">Save targets</button>
+				</form>
+			</section>
+			<section class="card space-y-5 p-6" aria-labelledby="categories-heading">
+				<div>
+					<h2 id="categories-heading" class="text-label font-emphasis">Categories</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">For sorting tickets and, later, reports.</p>
+				</div>
+				if len(v.Categories) == 0 {
+					<form method="post" action="/settings/tickets/categories/suggested">
+						<button type="submit" class="btn btn-secondary">Add suggested categories</button>
+					</form>
+				} else {
+					<ul class="divide-y divide-soft-mist border-y border-soft-mist" role="list">
+						for _, c := range v.Categories {
+							<li class="flex items-center justify-between gap-3 py-2">
+								<span>{ c.Label }</span>
+								<form method="post" action={ templ.SafeURL("/settings/tickets/categories/" + c.Value + "/delete") } hx-confirm={ "Remove " + c.Label + "? Its tickets keep no category." }>
+									<button type="submit" class="btn btn-ghost h-9">Remove<span class="sr-only"> { c.Label }</span></button>
+								</form>
+							</li>
+						}
+					</ul>
+				}
+				<form method="post" action="/settings/tickets/categories" class="flex flex-wrap items-end gap-2" novalidate>
+					<div class="min-w-0 flex-1">
+						<label for="category" class="label">New category</label>
+						<input id="category" name="category" class="input" maxlength="60" value={ v.CategoryForm.Value("category") } aria-invalid={ v.CategoryForm.Invalid("category") }/>
+					</div>
+					<button type="submit" class="btn btn-secondary">Add</button>
+					if v.CategoryForm.Err("category") != "" {
+						<p class="error w-full">{ v.CategoryForm.Err("category") }</p>
+					}
+				</form>
+			</section>
+		</div>
+	}
+}

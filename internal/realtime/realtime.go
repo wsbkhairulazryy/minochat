@@ -20,12 +20,15 @@ const (
 	EventInbox        = "inbox"        // the conversation list changed
 	EventMessage      = "message"      // a conversation has a new message
 	EventConversation = "conversation" // status or assignee changed
+	EventNotification = "notification" // someone has a new notification
+	EventTicket       = "ticket"       // a ticket changed
 )
 
 // Topic names.
 func OrgTopic(id string) string     { return "org:" + id }
 func ConvTopic(id string) string    { return "conv:" + id }
 func ContactTopic(id string) string { return "contact:" + id }
+func UserTopic(id string) string    { return "user:" + id }
 
 // Hub publishes events and lets connections subscribe to topics.
 type Hub interface {

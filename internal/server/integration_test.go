@@ -34,6 +34,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
+	"github.com/wsbkhairulazryy/minochat/internal/notify"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/database"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
@@ -43,6 +44,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/team"
+	"github.com/wsbkhairulazryy/minochat/internal/ticket"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 )
 
@@ -136,6 +138,8 @@ type env struct {
 	clock  *clock
 	hub    *realtime.Memory
 	integ  *integration.Service
+	// tickets runs the SLA check on demand (tests move the clock).
+	tickets *ticket.Service
 }
 
 // newEnv creates a fresh database, migrates it and starts the server.
@@ -190,9 +194,12 @@ func newEnv(t *testing.T) *env {
 	kb := knowledge.NewService(pool, integ, nil)
 	kb.RetryBackoff = 20 * time.Millisecond
 	bot := assistant.NewService(pool, kb, convs, log, clk.now)
+	notes := notify.NewService(hub, outbox, "http://minochat.test")
+	convs.SetNotifier(notes)
+	tickets := ticket.NewService(pool, hub, notes, convs, log, clk.now)
 	jobs.BotDelay = 100 * time.Millisecond
 	jc, err := jobs.NewClient(pool, jobs.Deps{
-		Log: log, Queries: store.New(pool), Conversations: convs, Knowledge: kb, Assistant: bot, FastPoll: true,
+		Log: log, Queries: store.New(pool), Conversations: convs, Knowledge: kb, Assistant: bot, Tickets: tickets, FastPoll: true,
 	}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -219,6 +226,7 @@ func newEnv(t *testing.T) *env {
 		Knowledge:     kb,
 		Assistant:     bot,
 		Teams:         team.NewService(pool),
+		Tickets:       tickets,
 		Hub:           hub,
 		Limiter:       ratelimit.NewMemory(),
 		BaseURL:       ts.URL,
@@ -235,7 +243,7 @@ func newEnv(t *testing.T) *env {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub, integ: integ}
+	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub, integ: integ, tickets: tickets}
 }
 
 // browser is an HTTP client with its own cookies.

@@ -22,6 +22,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
+	"github.com/wsbkhairulazryy/minochat/internal/ticket"
 	"github.com/wsbkhairulazryy/minochat/internal/whatsapp"
 )
 
@@ -36,6 +37,7 @@ type Deps struct {
 	Conversations *conversation.Service
 	Knowledge     *knowledge.Service
 	Assistant     *assistant.Service
+	Tickets       *ticket.Service
 	// FastPoll checks for new jobs every 50 ms instead of every second (tests).
 	FastPoll bool
 }
@@ -53,6 +55,7 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 	river.AddWorker(workers, &IndexDocumentWorker{Knowledge: deps.Knowledge})
 	river.AddWorker(workers, &BotReplyWorker{Assistant: deps.Assistant})
 	river.AddWorker(workers, &RouteConversationWorker{Assistant: deps.Assistant})
+	river.AddWorker(workers, &CheckSLAWorker{Tickets: deps.Tickets})
 	river.AddWorker(workers, &AssignWaitingWorker{Conversations: deps.Conversations, Queries: deps.Queries})
 
 	cfg := &river.Config{Logger: deps.Log, Workers: workers}
@@ -76,6 +79,11 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 				river.PeriodicInterval(time.Minute),
 				func() (river.JobArgs, *river.InsertOpts) { return AssignWaitingArgs{}, nil },
 				nil,
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(SLACheckEvery),
+				func() (river.JobArgs, *river.InsertOpts) { return CheckSLAArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
 			),
 			river.NewPeriodicJob(
 				river.PeriodicInterval(24*time.Hour),
@@ -424,4 +432,29 @@ func (q Queue) RouteConversation(ctx context.Context, tx pgx.Tx, orgID, convID u
 func (q Queue) AssignWaiting(ctx context.Context, orgID uuid.UUID) error {
 	_, err := q.Client.Insert(ctx, AssignWaitingArgs{OrganizationID: orgID}, nil)
 	return err
+}
+
+// ---- tickets --------------------------------------------------------------------
+
+// SLACheckEvery is how often ticket targets are checked (tests make it short).
+var SLACheckEvery = time.Minute
+
+// CheckSLAArgs checks every ticket's SLA targets.
+type CheckSLAArgs struct{}
+
+// Kind names the job in the queue.
+func (CheckSLAArgs) Kind() string { return "check_sla" }
+
+// CheckSLAWorker runs the check.
+type CheckSLAWorker struct {
+	river.WorkerDefaults[CheckSLAArgs]
+	Tickets *ticket.Service
+}
+
+// Work checks.
+func (w *CheckSLAWorker) Work(ctx context.Context, _ *river.Job[CheckSLAArgs]) error {
+	if w.Tickets == nil {
+		return nil
+	}
+	return w.Tickets.CheckSLA(ctx)
 }

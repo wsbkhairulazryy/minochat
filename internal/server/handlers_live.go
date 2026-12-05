@@ -66,7 +66,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, topics []string,
 func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	u := currentUser(ctx)
-	topics := []string{realtime.OrgTopic(u.OrganizationID.String())}
+	topics := []string{realtime.OrgTopic(u.OrganizationID.String()), realtime.UserTopic(u.ID.String())}
 	if idStr := r.URL.Query().Get("conversation"); idStr != "" {
 		id, err := uuid.Parse(idStr)
 		if err != nil {

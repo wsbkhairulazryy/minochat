@@ -399,6 +399,139 @@ func (ns NullPasswordTokenPurpose) Value() (driver.Value, error) {
 	return string(ns.PasswordTokenPurpose), nil
 }
 
+type TicketEventKind string
+
+const (
+	TicketEventKindCreated  TicketEventKind = "created"
+	TicketEventKindComment  TicketEventKind = "comment"
+	TicketEventKindChange   TicketEventKind = "change"
+	TicketEventKindSla      TicketEventKind = "sla"
+	TicketEventKindCustomer TicketEventKind = "customer"
+)
+
+func (e *TicketEventKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = TicketEventKind(s)
+	case string:
+		*e = TicketEventKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for TicketEventKind: %T", src)
+	}
+	return nil
+}
+
+type NullTicketEventKind struct {
+	TicketEventKind TicketEventKind `json:"ticket_event_kind"`
+	Valid           bool            `json:"valid"` // Valid is true if TicketEventKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullTicketEventKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.TicketEventKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.TicketEventKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullTicketEventKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.TicketEventKind), nil
+}
+
+type TicketPriority string
+
+const (
+	TicketPriorityLow    TicketPriority = "low"
+	TicketPriorityNormal TicketPriority = "normal"
+	TicketPriorityHigh   TicketPriority = "high"
+	TicketPriorityUrgent TicketPriority = "urgent"
+)
+
+func (e *TicketPriority) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = TicketPriority(s)
+	case string:
+		*e = TicketPriority(s)
+	default:
+		return fmt.Errorf("unsupported scan type for TicketPriority: %T", src)
+	}
+	return nil
+}
+
+type NullTicketPriority struct {
+	TicketPriority TicketPriority `json:"ticket_priority"`
+	Valid          bool           `json:"valid"` // Valid is true if TicketPriority is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullTicketPriority) Scan(value interface{}) error {
+	if value == nil {
+		ns.TicketPriority, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.TicketPriority.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullTicketPriority) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.TicketPriority), nil
+}
+
+type TicketStatus string
+
+const (
+	TicketStatusOpen     TicketStatus = "open"
+	TicketStatusPending  TicketStatus = "pending"
+	TicketStatusResolved TicketStatus = "resolved"
+	TicketStatusClosed   TicketStatus = "closed"
+)
+
+func (e *TicketStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = TicketStatus(s)
+	case string:
+		*e = TicketStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for TicketStatus: %T", src)
+	}
+	return nil
+}
+
+type NullTicketStatus struct {
+	TicketStatus TicketStatus `json:"ticket_status"`
+	Valid        bool         `json:"valid"` // Valid is true if TicketStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullTicketStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.TicketStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.TicketStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullTicketStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.TicketStatus), nil
+}
+
 type UserAvailability string
 
 const (
@@ -642,6 +775,16 @@ type Message struct {
 	AiSources      []byte             `json:"ai_sources"`
 }
 
+type Notification struct {
+	ID             int64      `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	UserID         uuid.UUID  `json:"user_id"`
+	Body           string     `json:"body"`
+	Url            string     `json:"url"`
+	ReadAt         *time.Time `json:"read_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
 type Organization struct {
 	ID                   uuid.UUID `json:"id"`
 	Name                 string    `json:"name"`
@@ -660,6 +803,7 @@ type Organization struct {
 	AiInstructions       string    `json:"ai_instructions"`
 	AutoAssign           bool      `json:"auto_assign"`
 	MaxChatsPerAgent     int32     `json:"max_chats_per_agent"`
+	TicketSeq            int64     `json:"ticket_seq"`
 }
 
 type PasswordToken struct {
@@ -695,6 +839,13 @@ type Session struct {
 	Expiry time.Time `json:"expiry"`
 }
 
+type SlaPolicy struct {
+	OrganizationID       uuid.UUID      `json:"organization_id"`
+	Priority             TicketPriority `json:"priority"`
+	FirstResponseMinutes int32          `json:"first_response_minutes"`
+	ResolutionMinutes    int32          `json:"resolution_minutes"`
+}
+
 type Team struct {
 	ID             uuid.UUID `json:"id"`
 	OrganizationID uuid.UUID `json:"organization_id"`
@@ -707,6 +858,50 @@ type Team struct {
 type TeamMember struct {
 	TeamID uuid.UUID `json:"team_id"`
 	UserID uuid.UUID `json:"user_id"`
+}
+
+type Ticket struct {
+	ID                      uuid.UUID      `json:"id"`
+	OrganizationID          uuid.UUID      `json:"organization_id"`
+	Number                  int64          `json:"number"`
+	Subject                 string         `json:"subject"`
+	Description             string         `json:"description"`
+	Status                  TicketStatus   `json:"status"`
+	Priority                TicketPriority `json:"priority"`
+	CategoryID              *uuid.UUID     `json:"category_id"`
+	TeamID                  *uuid.UUID     `json:"team_id"`
+	AssigneeID              *uuid.UUID     `json:"assignee_id"`
+	ContactID               *uuid.UUID     `json:"contact_id"`
+	ConversationID          *uuid.UUID     `json:"conversation_id"`
+	CreatedBy               *uuid.UUID     `json:"created_by"`
+	FirstResponseDueAt      *time.Time     `json:"first_response_due_at"`
+	ResolutionDueAt         *time.Time     `json:"resolution_due_at"`
+	FirstRespondedAt        *time.Time     `json:"first_responded_at"`
+	SlaWarnedAt             *time.Time     `json:"sla_warned_at"`
+	FirstResponseBreachedAt *time.Time     `json:"first_response_breached_at"`
+	ResolutionBreachedAt    *time.Time     `json:"resolution_breached_at"`
+	PendingSince            *time.Time     `json:"pending_since"`
+	ResolvedAt              *time.Time     `json:"resolved_at"`
+	ClosedAt                *time.Time     `json:"closed_at"`
+	CreatedAt               time.Time      `json:"created_at"`
+	UpdatedAt               time.Time      `json:"updated_at"`
+}
+
+type TicketCategory struct {
+	ID             uuid.UUID `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+	Name           string    `json:"name"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type TicketEvent struct {
+	ID             int64           `json:"id"`
+	OrganizationID uuid.UUID       `json:"organization_id"`
+	TicketID       uuid.UUID       `json:"ticket_id"`
+	Kind           TicketEventKind `json:"kind"`
+	AuthorID       *uuid.UUID      `json:"author_id"`
+	Body           string          `json:"body"`
+	CreatedAt      time.Time       `json:"created_at"`
 }
 
 type User struct {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/wsbkhairulazryy/minochat/internal/auth"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
+	"github.com/wsbkhairulazryy/minochat/internal/notify"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
@@ -65,7 +66,11 @@ type Service struct {
 	files        storage.Store
 	httpClient   *http.Client
 	templates    templateCache
+	notify       *notify.Service
 }
+
+// SetNotifier connects notifications (the bell), created after the Service.
+func (s *Service) SetNotifier(n *notify.Service) { s.notify = n }
 
 // Options are the Service's collaborators. Queue, Integrations and Files
 // are needed for WhatsApp; Now and HTTPClient are for tests.
@@ -322,6 +327,10 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 			return err
 		}
 
+		// "#1042": the customer checks on their ticket; answer straight away.
+		if n, ok := ticketLookup(in.Body); ok && in.MediaKind == "" {
+			return s.answerLookup(ctx, tx, o, conv, res.Contact.ID, n, in.Body)
+		}
 		if conv.BotActive {
 			// The assistant answers; it mentions business hours itself if
 			// it hands over to a person.
@@ -457,6 +466,10 @@ func (s *Service) Reply(ctx context.Context, agent store.User, id uuid.UUID, bod
 				return err
 			}
 		}
+		// Replying to the customer is the first response on their tickets.
+		if _, err := q.MarkConversationTicketsResponded(ctx, &id); err != nil {
+			return err
+		}
 		if c.BotActive { // a person replied, so the assistant steps back
 			if err := q.SetBotActive(ctx, store.SetBotActiveParams{ID: id, HandoffReason: "agent_took_over"}); err != nil {
 				return err
@@ -503,11 +516,25 @@ func (s *Service) Assign(ctx context.Context, agent store.User, id uuid.UUID, as
 			return ErrForbidden
 		}
 	}
-	if err := q.SetConversationAssignee(ctx, store.SetConversationAssigneeParams{ID: id, AssigneeID: assignee}); err != nil {
+	batch := &notify.Batch{}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if err := q.SetConversationAssignee(ctx, store.SetConversationAssigneeParams{ID: id, AssigneeID: assignee}); err != nil {
+			return err
+		}
+		if assignee == nil {
+			return nil
+		}
+		if err := q.TouchUserAssigned(ctx, *assignee); err != nil {
+			return err
+		}
+		return s.notifyAssigned(ctx, tx, batch, agent.OrganizationID, *assignee, &agent.ID, id, DisplayName(c.ContactName, c.ContactID))
+	})
+	if err != nil {
 		return err
 	}
-	if assignee != nil {
-		_ = q.TouchUserAssigned(ctx, *assignee)
+	if s.notify != nil {
+		s.notify.Publish(ctx, batch)
 	}
 	s.publishChange(ctx, c, realtime.EventConversation)
 	return nil

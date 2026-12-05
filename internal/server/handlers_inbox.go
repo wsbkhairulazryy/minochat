@@ -16,6 +16,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
+	"github.com/wsbkhairulazryy/minochat/internal/ticket"
 	"github.com/wsbkhairulazryy/minochat/web/templates"
 )
 
@@ -255,6 +256,13 @@ func (s *Server) conversationView(r *http.Request, id uuid.UUID) (templates.Conv
 		return v, err
 	}
 	v.Messages = messageViews(r, msgs, name, false, currentOrg(ctx).Name)
+	tickets, err := s.Queries.ListTicketsForContact(ctx, &c.ContactID)
+	if err != nil {
+		return v, err
+	}
+	for _, t := range tickets {
+		v.Tickets = append(v.Tickets, templates.TicketLink{Number: strconv.FormatInt(t.Number, 10), Subject: t.Subject, Status: ticket.StatusLabel(t.Status)})
+	}
 	convs, err := s.Queries.ListContactConversations(ctx, c.ContactID)
 	if err != nil {
 		return v, err

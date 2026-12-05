@@ -7,7 +7,7 @@
   // The page names its event stream in data-live-src. Each event becomes a
   // "live:<name>" event on <body>, and elements refresh themselves with
   // hx-trigger="live:message from:body".
-  var EVENTS = ["inbox", "message", "conversation"];
+  var EVENTS = ["inbox", "message", "conversation", "notification", "ticket"];
   var source = null;
   var sourceURL = null;
   var retryTimer = null;

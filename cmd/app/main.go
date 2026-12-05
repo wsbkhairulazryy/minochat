@@ -29,6 +29,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
+	"github.com/wsbkhairulazryy/minochat/internal/notify"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/cache"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/config"
@@ -42,6 +43,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/server"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/team"
+	"github.com/wsbkhairulazryy/minochat/internal/ticket"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 )
 
@@ -121,6 +123,9 @@ type app struct {
 	files *storage.S3
 	kb    *knowledge.Service
 	bot   *assistant.Service
+
+	notify  *notify.Service
+	tickets *ticket.Service
 }
 
 func (a *app) close() {
@@ -157,6 +162,8 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 	a.convs = conversation.NewService(pool, conversation.Options{Hub: a.hub, Integrations: a.integ, Files: a.files})
 	a.kb = knowledge.NewService(pool, a.integ, nil)
 	a.bot = assistant.NewService(pool, a.kb, a.convs, log, nil)
+	a.notify = notify.NewService(a.hub, nil, cfg.BaseURL)
+	a.tickets = ticket.NewService(pool, a.hub, a.notify, a.convs, log, nil)
 
 	mailer := mail.SMTP{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort,
@@ -164,12 +171,14 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 		From: cfg.MailFrom, FromName: cfg.MailFromName,
 	}
 	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer, Queries: store.New(pool), Conversations: a.convs,
-		Knowledge: a.kb, Assistant: a.bot}, work); err != nil {
+		Knowledge: a.kb, Assistant: a.bot, Tickets: a.tickets}, work); err != nil {
 		a.close()
 		return nil, fmt.Errorf("job client: %w", err)
 	}
 	a.convs.SetQueue(jobs.Queue{Client: a.jobs})
 	a.kb.SetQueue(jobs.Queue{Client: a.jobs})
+	a.notify.SetOutbox(jobs.Outbox{Client: a.jobs})
+	a.convs.SetNotifier(a.notify)
 	a.limit = ratelimit.NewRedis(a.rdb)
 
 	var breach auth.BreachChecker
@@ -231,6 +240,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Knowledge:     a.kb,
 		Assistant:     a.bot,
 		Teams:         team.NewService(a.pool),
+		Tickets:       a.tickets,
 		Hub:           a.hub,
 		Limiter:       a.limit,
 		BaseURL:       cfg.BaseURL,

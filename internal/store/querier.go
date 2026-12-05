@@ -17,10 +17,14 @@ type Querier interface {
 	AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPStepParams) (int64, error)
 	ClearTeamMembers(ctx context.Context, teamID uuid.UUID) error
 	CloseConversation(ctx context.Context, id uuid.UUID) error
+	// Resolved tickets close by themselves after a while.
+	CloseResolvedTickets(ctx context.Context, before *time.Time) ([]CloseResolvedTicketsRow, error)
 	CountActiveAdmins(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountContactMessages(ctx context.Context, conversationID uuid.UUID) (int64, error)
 	CountInbox(ctx context.Context, arg CountInboxParams) (CountInboxRow, error)
 	CountKBDocuments(ctx context.Context, organizationID uuid.UUID) (CountKBDocumentsRow, error)
+	CountTickets(ctx context.Context, arg CountTicketsParams) (CountTicketsRow, error)
+	CountUnreadNotifications(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
@@ -33,11 +37,17 @@ type Querier interface {
 	CreateKBDocument(ctx context.Context, arg CreateKBDocumentParams) (KbDocument, error)
 	// ---- messages ---------------------------------------------------------------
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
+	// ---- notifications ---------------------------------------------------------------
+	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
 	CreatePasswordToken(ctx context.Context, arg CreatePasswordTokenParams) (PasswordToken, error)
 	CreateRecoveryCode(ctx context.Context, arg CreateRecoveryCodeParams) error
 	CreateSavedReply(ctx context.Context, arg CreateSavedReplyParams) (SavedReply, error)
 	CreateTeam(ctx context.Context, arg CreateTeamParams) (Team, error)
+	CreateTicket(ctx context.Context, arg CreateTicketParams) (Ticket, error)
+	CreateTicketCategory(ctx context.Context, arg CreateTicketCategoryParams) (TicketCategory, error)
+	// ---- events --------------------------------------------------------------------
+	CreateTicketEvent(ctx context.Context, arg CreateTicketEventParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error)
 	DeleteKBChunks(ctx context.Context, documentID uuid.UUID) error
@@ -47,10 +57,13 @@ type Querier interface {
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DeleteSavedReply(ctx context.Context, arg DeleteSavedReplyParams) (int64, error)
 	DeleteTeam(ctx context.Context, arg DeleteTeamParams) (int64, error)
+	DeleteTicketCategory(ctx context.Context, arg DeleteTicketCategoryParams) (int64, error)
 	DisableUserTOTP(ctx context.Context, id uuid.UUID) error
 	EnableUserTOTP(ctx context.Context, arg EnableUserTOTPParams) error
 	// ---- contacts ---------------------------------------------------------------
 	FindContactByIdentity(ctx context.Context, arg FindContactByIdentityParams) (Contact, error)
+	// For the customer's own "#1042" lookup: only their tickets.
+	FindContactTicket(ctx context.Context, arg FindContactTicketParams) (Ticket, error)
 	FindWhatsAppIntegrationsByPhoneID(ctx context.Context, dollar_1 string) ([]Integration, error)
 	GetContact(ctx context.Context, arg GetContactParams) (Contact, error)
 	// How to reach a contact on a channel (the WhatsApp number, for example).
@@ -70,6 +83,8 @@ type Querier interface {
 	// The user behind a live session, with their organization's settings.
 	GetSessionUser(ctx context.Context, id uuid.UUID) (GetSessionUserRow, error)
 	GetTeam(ctx context.Context, arg GetTeamParams) (Team, error)
+	GetTicket(ctx context.Context, id uuid.UUID) (Ticket, error)
+	GetTicketByNumber(ctx context.Context, arg GetTicketByNumberParams) (GetTicketByNumberRow, error)
 	GetUsablePasswordToken(ctx context.Context, tokenHash []byte) (PasswordToken, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
@@ -94,12 +109,30 @@ type Querier interface {
 	ListLiveUserSessions(ctx context.Context, userID uuid.UUID) ([]UserSession, error)
 	// The newest 200 messages, oldest first.
 	ListMessages(ctx context.Context, conversationID uuid.UUID) ([]ListMessagesRow, error)
+	ListNotifications(ctx context.Context, userID uuid.UUID) ([]Notification, error)
+	// Active tickets with a target that is due by the given time and not yet
+	// warned about or breached. Pending tickets wait on the customer, so their
+	// resolution target is paused.
+	ListSLADue(ctx context.Context, until *time.Time) ([]Ticket, error)
+	// ---- SLA ---------------------------------------------------------------------
+	ListSLAPolicies(ctx context.Context, organizationID uuid.UUID) ([]SlaPolicy, error)
 	// ---- saved replies -----------------------------------------------------------
 	ListSavedReplies(ctx context.Context, arg ListSavedRepliesParams) ([]SavedReply, error)
+	// Who hears about breached targets besides the assignee.
+	ListSupervisors(ctx context.Context, organizationID uuid.UUID) ([]User, error)
+	ListTeamMemberUsers(ctx context.Context, teamID uuid.UUID) ([]User, error)
 	// Everyone in every team of the organization.
 	ListTeamMemberships(ctx context.Context, organizationID uuid.UUID) ([]ListTeamMembershipsRow, error)
 	// ---- teams ------------------------------------------------------------------
 	ListTeams(ctx context.Context, organizationID uuid.UUID) ([]ListTeamsRow, error)
+	// ---- categories ----------------------------------------------------------------
+	ListTicketCategories(ctx context.Context, organizationID uuid.UUID) ([]TicketCategory, error)
+	ListTicketEvents(ctx context.Context, ticketID uuid.UUID) ([]ListTicketEventsRow, error)
+	// view: mine, unassigned, open (open and pending), breached, done (resolved
+	// and closed). search matches the number or the subject.
+	ListTickets(ctx context.Context, arg ListTicketsParams) ([]ListTicketsRow, error)
+	ListTicketsForContact(ctx context.Context, contactID *uuid.UUID) ([]Ticket, error)
+	ListTicketsForConversation(ctx context.Context, conversationID *uuid.UUID) ([]Ticket, error)
 	ListUserTeamIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	ListUsersByOrganization(ctx context.Context, organizationID uuid.UUID) ([]User, error)
 	// Customers waiting for a person who has nobody yet, longest wait first,
@@ -109,9 +142,18 @@ type Querier interface {
 	MarkAllKBDocumentsProcessing(ctx context.Context, organizationID uuid.UUID) ([]uuid.UUID, error)
 	// ---- routing -----------------------------------------------------------------
 	MarkConversationRouted(ctx context.Context, id uuid.UUID) error
+	// An agent replied to the customer in the ticket's conversation.
+	MarkConversationTicketsResponded(ctx context.Context, conversationID *uuid.UUID) ([]uuid.UUID, error)
+	MarkFirstResponseBreached(ctx context.Context, id uuid.UUID) error
 	MarkMessageFailed(ctx context.Context, arg MarkMessageFailedParams) error
 	MarkMessagePending(ctx context.Context, id int64) error
 	MarkMessageSent(ctx context.Context, arg MarkMessageSentParams) error
+	MarkNotificationsRead(ctx context.Context, userID uuid.UUID) error
+	MarkResolutionBreached(ctx context.Context, id uuid.UUID) error
+	MarkSLAWarned(ctx context.Context, id uuid.UUID) error
+	MarkTicketResponded(ctx context.Context, id uuid.UUID) error
+	// ---- tickets -------------------------------------------------------------------
+	NextTicketNumber(ctx context.Context, id uuid.UUID) (int64, error)
 	// The available, online agent with the fewest open conversations, below the
 	// limit. For a team's conversation only its members count (if it has any);
 	// ties go to whoever has waited longest for a new one.
@@ -142,6 +184,9 @@ type Querier interface {
 	SetIntegrationStatus(ctx context.Context, arg SetIntegrationStatusParams) error
 	SetKBDocumentStatus(ctx context.Context, arg SetKBDocumentStatusParams) error
 	SetMessageMedia(ctx context.Context, arg SetMessageMediaParams) error
+	// After a priority change, or when SLA targets are recalculated.
+	SetTicketDue(ctx context.Context, arg SetTicketDueParams) error
+	SetTicketStatus(ctx context.Context, arg SetTicketStatusParams) (Ticket, error)
 	// ---- availability -------------------------------------------------------------
 	SetUserAvailability(ctx context.Context, arg SetUserAvailabilityParams) error
 	// Also ends every existing session for the user.
@@ -164,10 +209,12 @@ type Querier interface {
 	UpdateRoutingSettings(ctx context.Context, arg UpdateRoutingSettingsParams) (Organization, error)
 	UpdateSavedReply(ctx context.Context, arg UpdateSavedReplyParams) (SavedReply, error)
 	UpdateTeam(ctx context.Context, arg UpdateTeamParams) (Team, error)
+	UpdateTicketFields(ctx context.Context, arg UpdateTicketFieldsParams) (Ticket, error)
 	UpdateUserName(ctx context.Context, arg UpdateUserNameParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	// ---- widget settings --------------------------------------------------------
 	UpdateWidgetSettings(ctx context.Context, arg UpdateWidgetSettingsParams) (Organization, error)
+	UpsertSLAPolicy(ctx context.Context, arg UpsertSLAPolicyParams) error
 	UsePasswordToken(ctx context.Context, id uuid.UUID) (int64, error)
 	UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error)
 }

@@ -338,7 +338,7 @@ const updateAISettings = `-- name: UpdateAISettings :one
 UPDATE organizations
 SET ai_webchat = $2, ai_whatsapp = $3, ai_name = $4, ai_instructions = $5
 WHERE id = $1
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq
 `
 
 type UpdateAISettingsParams struct {
@@ -376,6 +376,7 @@ func (q *Queries) UpdateAISettings(ctx context.Context, arg UpdateAISettingsPara
 		&i.AiInstructions,
 		&i.AutoAssign,
 		&i.MaxChatsPerAgent,
+		&i.TicketSeq,
 	)
 	return i, err
 }
