@@ -1,0 +1,22 @@
+# HTTPS in front of MinoChat. Certificates are automatic for {$DOMAIN}.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# /metrics is for your monitoring system only; it also needs METRICS_TOKEN.
+	@metrics path /metrics
+	respond @metrics 404
+
+	reverse_proxy app:8080 {
+		# Live updates (server-sent events) must not be buffered.
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	log {
+		output stdout
+		format json
+	}
+}

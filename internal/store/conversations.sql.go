@@ -1070,7 +1070,7 @@ const updateWidgetSettings = `-- name: UpdateWidgetSettings :one
 
 UPDATE organizations SET widget_welcome = $2, widget_allowed_origins = $3
 WHERE id = $1
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled, retention_days, privacy_url
 `
 
 type UpdateWidgetSettingsParams struct {
@@ -1103,6 +1103,8 @@ func (q *Queries) UpdateWidgetSettings(ctx context.Context, arg UpdateWidgetSett
 		&i.MaxChatsPerAgent,
 		&i.TicketSeq,
 		&i.CsatEnabled,
+		&i.RetentionDays,
+		&i.PrivacyUrl,
 	)
 	return i, err
 }

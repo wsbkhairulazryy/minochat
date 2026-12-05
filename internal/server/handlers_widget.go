@@ -79,6 +79,8 @@ func (s *Server) handleWidgetPage(w http.ResponseWriter, r *http.Request) {
 		Open:    org.IsOpen(o, time.Now()),
 		Hours:   org.DescribeHours(org.FromStore(o)) + " (" + org.ZoneLabel(o.Timezone) + ")",
 		AIName:  s.widgetAIName(r.Context(), o),
+
+		PrivacyURL: o.PrivacyUrl,
 	}))
 }
 

@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // time zones work even where the OS has none (distroless)
@@ -29,6 +30,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
+	"github.com/wsbkhairulazryy/minochat/internal/monitor"
 	"github.com/wsbkhairulazryy/minochat/internal/notify"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/cache"
@@ -39,6 +41,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/secretbox"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
+	"github.com/wsbkhairulazryy/minochat/internal/privacy"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/server"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
@@ -58,6 +61,7 @@ commands:
   migrate [up|down|status]  change the database schema (default: up)
   create-admin              create an admin and print a link to set their password
                             flags: -org "Company name" -name "Full name" -email address
+  healthcheck               exit 0 if the web app on this machine answers /healthz
   version                   print the version`
 
 func main() {
@@ -73,6 +77,25 @@ func run(args []string) error {
 	}
 	if args[0] == "version" {
 		fmt.Println(version)
+		return nil
+	}
+	if args[0] == "healthcheck" { // for Docker; the image has no curl
+		addr := os.Getenv("HTTP_ADDR")
+		if addr == "" || strings.HasPrefix(addr, ":") {
+			addr = "127.0.0.1" + addr
+		}
+		if addr == "127.0.0.1" {
+			addr += ":8080"
+		}
+		c := http.Client{Timeout: 3 * time.Second}
+		res, err := c.Get("http://" + addr + "/healthz")
+		if err != nil {
+			return err
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return fmt.Errorf("healthz: %d", res.StatusCode)
+		}
 		return nil
 	}
 
@@ -126,6 +149,8 @@ type app struct {
 
 	notify  *notify.Service
 	tickets *ticket.Service
+	privacy *privacy.Service
+	watcher *monitor.Watcher
 }
 
 func (a *app) close() {
@@ -164,6 +189,8 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 	a.bot = assistant.NewService(pool, a.kb, a.convs, log, nil)
 	a.notify = notify.NewService(a.hub, nil, cfg.BaseURL)
 	a.tickets = ticket.NewService(pool, a.hub, a.notify, a.convs, log, nil)
+	a.privacy = privacy.NewService(pool, a.files, log, nil)
+	a.watcher = monitor.NewWatcher(pool, a.notify, log, cfg.BackupMaxAge)
 
 	mailer := mail.SMTP{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort,
@@ -171,7 +198,7 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, work bool) 
 		From: cfg.MailFrom, FromName: cfg.MailFromName,
 	}
 	if a.jobs, err = jobs.NewClient(pool, jobs.Deps{Log: log, Mailer: mailer, Queries: store.New(pool), Conversations: a.convs,
-		Knowledge: a.kb, Assistant: a.bot, Tickets: a.tickets}, work); err != nil {
+		Knowledge: a.kb, Assistant: a.bot, Tickets: a.tickets, Privacy: a.privacy, Watcher: a.watcher}, work); err != nil {
 		a.close()
 		return nil, fmt.Errorf("job client: %w", err)
 	}
@@ -241,6 +268,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Assistant:     a.bot,
 		Teams:         team.NewService(a.pool),
 		Tickets:       a.tickets,
+		Privacy:       a.privacy,
+		Watcher:       a.watcher,
+		Metrics:       monitor.NewMetrics(a.pool),
+		MetricsToken:  cfg.MetricsToken,
 		Hub:           a.hub,
 		Limiter:       a.limit,
 		BaseURL:       cfg.BaseURL,

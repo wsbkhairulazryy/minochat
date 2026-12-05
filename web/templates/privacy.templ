@@ -1,0 +1,44 @@
+package templates
+
+// PrivacySettingsView is Settings → Privacy.
+type PrivacySettingsView struct {
+	Form      Form
+	Retention []Option
+}
+
+templ PrivacySettingsPage(v PrivacySettingsView) {
+	@AppLayout("Privacy", NavSettings) {
+		@PageHeader("Settings", "These apply to everyone at your company.")
+		@SettingsTabs("privacy")
+		<form method="post" action="/settings/privacy" class="grid max-w-3xl grid-cols-1 gap-6" novalidate>
+			@FormError(v.Form)
+			<section class="card space-y-5 p-6" aria-labelledby="retention-heading">
+				<div>
+					<h2 id="retention-heading" class="text-label font-emphasis">How long to keep conversations</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">
+						Malaysia's Personal Data Protection Act asks you not to keep personal data longer than you need it.
+						Closed conversations (with their attachments) older than this are deleted every night, then customers left with nothing, and closed tickets.
+					</p>
+				</div>
+				@selectField(v.Form, "retention", "Keep closed conversations for", v.Retention, "")
+			</section>
+			<section class="card space-y-5 p-6" aria-labelledby="notice-heading">
+				<div>
+					<h2 id="notice-heading" class="text-label font-emphasis">Privacy notice</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">The website chat links to it, so visitors know how their messages are used.</p>
+				</div>
+				@Field(v.Form, FieldOpts{Name: "privacy_url", Label: "Link to your privacy notice", Type: "url", Autocomplete: "off", Hint: "Like https://www.mino.ai/privacy. Leave empty to show no link."})
+			</section>
+			<section class="card space-y-3 p-6" aria-labelledby="requests-heading">
+				<h2 id="requests-heading" class="text-label font-emphasis">Customer requests</h2>
+				<p class="text-body-sm text-stone-gray">
+					When a customer asks for a copy of their data or asks you to delete it, open them under <a href="/contacts" class="link">Contacts</a>:
+					admins see "Download their data" and "Delete their data" there. Both are recorded in the audit log.
+				</p>
+			</section>
+			<div>
+				<button type="submit" class="btn btn-primary">Save privacy settings</button>
+			</div>
+		</form>
+	}
+}

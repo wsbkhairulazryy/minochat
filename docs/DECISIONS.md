@@ -2,6 +2,22 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 8 defaults (5 December 2026)
+
+Chosen while building Phase 8; the items marked **owner** need you.
+
+| Topic | Default |
+|---|---|
+| Hosting | **Owner** (decision 19): one Linux VPS, 2 vCPU / 4 GB, in Malaysia or Singapore; any provider, everything runs in Docker |
+| Domain | **Owner**: a subdomain such as `chat.mino.ai`; HTTPS is automatic |
+| Email | **Owner**: Mailgun SMTP credentials (decision 18) |
+| File storage | Cloudflare R2 recommended; on-server storage available |
+| Backups | Nightly at 02:30 Malaysia time; 14 daily and 8 weekly kept; off-site copies with rclone; admins warned after 26 hours without one |
+| Monitoring | Uptime monitor on `/readyz` (owner signs up for a free one); System status and admin emails built in; Prometheus metrics optional |
+| Releases | Version tags build the image; automatic deploy only after it's enabled and each deploy approved |
+| Retention | Off (keep until deleted) until an admin chooses a period under Settings → Privacy |
+| Data requests | Admins download or delete a customer's data from their contact page |
+
 ## Phase 7 defaults (5 December 2026)
 
 Chosen while building Phase 7; change any of them by asking.
@@ -114,7 +130,7 @@ Chosen while building Phase 2; change any of them by asking.
 | 16 | Routing | Conversations are assigned **automatically according to the customer's question** (AI classifies the topic, then routes to the matching team, least busy agent first) | Done (Phase 5) |
 | 17 | WhatsApp testing | Start with Meta's free test number, which needs no business verification; verification is needed before going live | Phase 3 |
 | 18 | Email provider | **Mailgun** over SMTP (settings in `.env.example`) | Configure at go-live |
-| 19 | Hosting | Not decided. Claude and ChatGPT can't host a server application; a VPS or cloud host is needed | Open, needed by Phase 8 |
+| 19 | Hosting | Not decided. Claude and ChatGPT can't host a server application; a VPS or cloud host is needed | Open: deploy kit ready (docs/DEPLOY.md) |
 | 20 | AI provider | **Google Gemini, free tier** to start | Phase 4 |
 | 21 | Knowledge base | Owner is collecting FAQs, policies and product information | In progress |
 | 22 | Trying it locally | Owner will run it on their own computer | Pending |

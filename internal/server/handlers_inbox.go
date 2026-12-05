@@ -544,7 +544,8 @@ func (s *Server) renderContact(w http.ResponseWriter, r *http.Request, status in
 			ID: p.ID.String(), When: displayTime(r, p.CreatedAt), Closed: p.Status == store.ConversationStatusClosed, Preview: p.LastMessagePreview,
 		})
 	}
-	s.render(w, r, status, templates.ContactPage(c.ID.String(), conversation.DisplayName(c.Name, c.ID), f, prev, displayTime(r, c.CreatedAt)))
+	privacy := auth.Can(currentUser(r.Context()).Role, auth.PermPrivacy)
+	s.render(w, r, status, templates.ContactPage(c.ID.String(), conversation.DisplayName(c.Name, c.ID), f, prev, displayTime(r, c.CreatedAt), privacy))
 }
 
 func (s *Server) handleContact(w http.ResponseWriter, r *http.Request) {

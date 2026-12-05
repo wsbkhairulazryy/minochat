@@ -672,6 +672,15 @@ type AuditLog struct {
 	CreatedAt      time.Time  `json:"created_at"`
 }
 
+type BackupRun struct {
+	ID         int64     `json:"id"`
+	FinishedAt time.Time `json:"finished_at"`
+	Ok         bool      `json:"ok"`
+	SizeBytes  int64     `json:"size_bytes"`
+	File       string    `json:"file"`
+	Note       string    `json:"note"`
+}
+
 type Contact struct {
 	ID             uuid.UUID `json:"id"`
 	OrganizationID uuid.UUID `json:"organization_id"`
@@ -818,6 +827,8 @@ type Organization struct {
 	MaxChatsPerAgent     int32     `json:"max_chats_per_agent"`
 	TicketSeq            int64     `json:"ticket_seq"`
 	CsatEnabled          bool      `json:"csat_enabled"`
+	RetentionDays        int32     `json:"retention_days"`
+	PrivacyUrl           string    `json:"privacy_url"`
 }
 
 type PasswordToken struct {
@@ -858,6 +869,11 @@ type SlaPolicy struct {
 	Priority             TicketPriority `json:"priority"`
 	FirstResponseMinutes int32          `json:"first_response_minutes"`
 	ResolutionMinutes    int32          `json:"resolution_minutes"`
+}
+
+type SystemAlert struct {
+	Kind      string    `json:"kind"`
+	AlertedAt time.Time `json:"alerted_at"`
 }
 
 type Team struct {

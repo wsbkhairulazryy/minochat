@@ -157,7 +157,7 @@ web/
   templates/        templ components (*.templ; *_templ.go is generated)
   static/           CSS, htmx, images (embedded in the binary)
   styles/           Tailwind input
-deploy/             docker-compose and Dockerfile
+deploy/             Dockerfile, dev services, production/ (go-live kit)
 docs/               architecture and decisions
 ```
 
@@ -171,16 +171,13 @@ docs/               architecture and decisions
   in `internal/server` need `TEST_DATABASE_URL` (set in `.env`) and the dev
   database running; they create and drop their own throwaway databases.
 
-## Production checklist
+## Going live
 
-- `APP_ENV=production` (secure cookies, JSON logs, no style guide).
-- A new `APP_SECRET_KEY` from `openssl rand -base64 32`. Keep it safe and never
-  change it: it encrypts two-step login secrets.
-- `BASE_URL` set to the public https address, so emailed links work.
-- Real SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`); Mailgun values are in `.env.example`.
-- `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` for attachments.
-- A public HTTPS `BASE_URL`, so Meta can reach the WhatsApp webhook.
-- Outbound HTTPS to `graph.facebook.com` for WhatsApp and `generativelanguage.googleapis.com` for Gemini.
-- Outbound HTTPS to `api.pwnedpasswords.com` for the breached-password check (or `BREACHED_PASSWORD_CHECK=false`).
-- `TRUST_PROXY_HEADERS=true` only behind your own reverse proxy or load balancer.
-- `EMBEDDED_WORKER=false`, with `app worker` running separately.
+Everything for production is in `deploy/production/` (Docker Compose with
+automatic HTTPS, a separate worker, nightly backups). Follow
+[docs/DEPLOY.md](docs/DEPLOY.md); for incidents see
+[docs/RUNBOOK.md](docs/RUNBOOK.md), and for personal data
+[docs/PDPA.md](docs/PDPA.md).
+
+In production the app refuses to start without an https `BASE_URL`, real
+SMTP settings and its own `APP_SECRET_KEY`.

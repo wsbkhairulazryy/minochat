@@ -49,8 +49,17 @@ jobs:
       - name: Migrations apply and roll back
         run: |
           go run ./cmd/app migrate up
-          for i in 1 2 3 4 5 6 7 8 9; do go run ./cmd/app migrate down; done
+          for i in $(seq 10); do go run ./cmd/app migrate down; done
           go run ./cmd/app migrate up
 
       - name: Build
         run: make build
+
+      - name: Known vulnerabilities (Go modules and standard library)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: Shell scripts parse
+        run: for f in deploy/production/*.sh; do bash -n "$f"; done
+
+      - name: Docker image builds
+        run: docker build -f deploy/Dockerfile --build-arg VERSION=ci -t minochat:ci .

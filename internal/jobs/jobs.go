@@ -20,7 +20,9 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/assistant"
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
+	"github.com/wsbkhairulazryy/minochat/internal/monitor"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/mail"
+	"github.com/wsbkhairulazryy/minochat/internal/privacy"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/ticket"
 	"github.com/wsbkhairulazryy/minochat/internal/whatsapp"
@@ -38,6 +40,8 @@ type Deps struct {
 	Knowledge     *knowledge.Service
 	Assistant     *assistant.Service
 	Tickets       *ticket.Service
+	Privacy       *privacy.Service
+	Watcher       *monitor.Watcher
 	// FastPoll checks for new jobs every 50 ms instead of every second (tests).
 	FastPoll bool
 }
@@ -56,6 +60,8 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 	river.AddWorker(workers, &BotReplyWorker{Assistant: deps.Assistant})
 	river.AddWorker(workers, &RouteConversationWorker{Assistant: deps.Assistant})
 	river.AddWorker(workers, &CheckSLAWorker{Tickets: deps.Tickets})
+	river.AddWorker(workers, &RetentionWorker{Privacy: deps.Privacy})
+	river.AddWorker(workers, &HealthCheckWorker{Watcher: deps.Watcher})
 	river.AddWorker(workers, &AssignWaitingWorker{Conversations: deps.Conversations, Queries: deps.Queries})
 
 	cfg := &river.Config{Logger: deps.Log, Workers: workers}
@@ -79,6 +85,16 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 				river.PeriodicInterval(time.Minute),
 				func() (river.JobArgs, *river.InsertOpts) { return AssignWaitingArgs{}, nil },
 				nil,
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(24*time.Hour),
+				func() (river.JobArgs, *river.InsertOpts) { return RetentionArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(5*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return HealthCheckArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
 			),
 			river.NewPeriodicJob(
 				river.PeriodicInterval(SLACheckEvery),
@@ -457,4 +473,49 @@ func (w *CheckSLAWorker) Work(ctx context.Context, _ *river.Job[CheckSLAArgs]) e
 		return nil
 	}
 	return w.Tickets.CheckSLA(ctx)
+}
+
+// ---- privacy and health -------------------------------------------------------------
+
+// RetentionArgs deletes data older than each company's retention period.
+type RetentionArgs struct{}
+
+// Kind names the job in the queue.
+func (RetentionArgs) Kind() string { return "apply_retention" }
+
+// RetentionWorker applies the retention periods.
+type RetentionWorker struct {
+	river.WorkerDefaults[RetentionArgs]
+	Privacy *privacy.Service
+}
+
+// Work deletes old data.
+func (w *RetentionWorker) Work(ctx context.Context, _ *river.Job[RetentionArgs]) error {
+	if w.Privacy == nil {
+		return nil
+	}
+	return w.Privacy.ApplyRetention(ctx)
+}
+
+// Timeout allows for deleting many attachments.
+func (w *RetentionWorker) Timeout(*river.Job[RetentionArgs]) time.Duration { return 30 * time.Minute }
+
+// HealthCheckArgs checks backups and the job queue.
+type HealthCheckArgs struct{}
+
+// Kind names the job in the queue.
+func (HealthCheckArgs) Kind() string { return "health_check" }
+
+// HealthCheckWorker warns admins about problems.
+type HealthCheckWorker struct {
+	river.WorkerDefaults[HealthCheckArgs]
+	Watcher *monitor.Watcher
+}
+
+// Work checks.
+func (w *HealthCheckWorker) Work(ctx context.Context, _ *river.Job[HealthCheckArgs]) error {
+	if w.Watcher == nil {
+		return nil
+	}
+	return w.Watcher.Check(ctx)
 }

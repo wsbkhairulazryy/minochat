@@ -46,6 +46,10 @@ const (
 	RoutingUpdated       = "routing.updated"
 	SavedReplyChanged    = "saved_reply.changed"
 	SavedReplyDeleted    = "saved_reply.deleted"
+	PrivacyUpdated       = "privacy.updated"
+	ContactExported      = "contact.exported"
+	ContactDeleted       = "contact.deleted"
+	RetentionApplied     = "retention.applied"
 )
 
 // Labels are human-readable names for the actions.
@@ -84,6 +88,10 @@ var Labels = map[string]string{
 	RoutingUpdated:       "Changed automatic assignment",
 	SavedReplyChanged:    "Saved a reply",
 	SavedReplyDeleted:    "Deleted a saved reply",
+	PrivacyUpdated:       "Changed privacy settings",
+	ContactExported:      "Downloaded a customer's data",
+	ContactDeleted:       "Deleted a customer's data",
+	RetentionApplied:     "Deleted old data (retention period)",
 }
 
 // Entry is one audit record.

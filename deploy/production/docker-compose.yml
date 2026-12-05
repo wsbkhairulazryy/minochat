@@ -1,0 +1,137 @@
+# MinoChat in production on one Linux server (2 vCPU, 4 GB RAM is plenty to
+# start). See docs/DEPLOY.md.
+#
+#   cp .env.production.example .env   # fill it in
+#   ./deploy.sh                        # pull, migrate, start
+#
+# Caddy gets HTTPS certificates from Let's Encrypt for DOMAIN automatically.
+
+name: minochat
+
+x-app: &app
+  image: ${MINOCHAT_IMAGE:-ghcr.io/wsbkhairulazryy/minochat:latest}
+  env_file: .env
+  environment:
+    APP_ENV: production
+    HTTP_ADDR: ":8080"
+    DATABASE_URL: postgres://minochat:${POSTGRES_PASSWORD}@postgres:5432/minochat?sslmode=disable
+    REDIS_URL: redis://redis:6379/0
+    TRUST_PROXY_HEADERS: "true"
+    EMBEDDED_WORKER: "false"
+    BACKUP_MAX_AGE: ${BACKUP_MAX_AGE:-26h}
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+    restart: unless-stopped
+    logging: *logging
+
+  app:
+    <<: *app
+    command: ["serve"]
+    # Reachable from the server itself only (a metrics agent, for example).
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    <<: *app
+    command: ["worker"]
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: minochat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: minochat
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U minochat"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    shm_size: 256mb
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  # Nightly database backups into ./backups, recorded in the app (System
+  # status shows the last one; admins are warned if they stop).
+  backup:
+    image: pgvector/pgvector:pg16
+    entrypoint: ["/bin/bash", "/backup.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: minochat
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: minochat
+      TZ: ${BACKUP_TZ:-Asia/Kuala_Lumpur}
+      BACKUP_AT: ${BACKUP_AT:-02:30}
+      KEEP_DAILY: ${BACKUP_KEEP_DAILY:-14}
+      KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-8}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *logging
+
+  # Copies ./backups to another provider every hour (profile "offsite").
+  # Configure the remote "offsite" with RCLONE_CONFIG_OFFSITE_* in .env.
+  offsite:
+    image: rclone/rclone:1
+    profiles: ["offsite"]
+    entrypoint: ["/bin/sh", "-c", "while true; do rclone copy /backups offsite:${OFFSITE_PATH:-minochat-backups} --max-age 48h && echo copied; sleep 3600; done"]
+    env_file: .env
+    volumes: ["./backups:/backups:ro"]
+    restart: unless-stopped
+    logging: *logging
+
+  # File storage on this server (profile "storage"), if you don't use a
+  # hosted S3 such as Cloudflare R2. Back up its volume as well.
+  storage:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["storage"]
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
+    volumes:
+      - storage:/data
+      - ./seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  postgres:
+  redis:
+  caddy_data:
+  caddy_config:
+  storage:

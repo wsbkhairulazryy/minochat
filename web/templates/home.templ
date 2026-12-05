@@ -17,7 +17,18 @@ func formatLatency(d time.Duration) string {
 	return d.Round(time.Millisecond).String()
 }
 
-templ StatusPage(version string) {
+// HealthView is backups and background jobs on the status page.
+type HealthView struct {
+	BackupsExpected bool
+	LastBackup      string // "5 Dec 2026, 02:30 · 12.4 MB", "" if none
+	LastBackupOK    bool
+	BackupStale     bool
+	FailedJobs      int64
+	OldestWaiting   string // "", or "12 min"
+	Retention       string
+}
+
+templ StatusPage(version string, h HealthView) {
 	@AppLayout("System status", NavStatus) {
 		@PageHeader("System status", "The services MinoChat depends on. This page refreshes every 15 seconds.")
 		<section class="card max-w-xl" aria-labelledby="services-heading">
@@ -30,6 +41,52 @@ templ StatusPage(version string) {
 			<div id="status" class="mt-2" hx-get="/partials/status" hx-trigger="load, every 15s" aria-live="polite">
 				<p class="py-3 text-body-sm text-stone-gray">Checking services…</p>
 			</div>
+		</section>
+		<section class="card mt-6 max-w-xl" aria-labelledby="ops-heading">
+			<h2 id="ops-heading" class="font-emphasis">Backups and background work</h2>
+			<dl class="mt-2 divide-y divide-soft-mist">
+				<div class="flex flex-wrap items-center justify-between gap-2 py-3">
+					<dt>Last database backup</dt>
+					<dd class="text-right text-body-sm">
+						if h.LastBackup == "" {
+							if h.BackupsExpected {
+								<span class="status status-down">None yet</span>
+							} else {
+								<span class="text-stone-gray">Not set up (development)</span>
+							}
+						} else if h.BackupStale || !h.LastBackupOK {
+							<span class="status status-down">{ h.LastBackup }</span>
+						} else {
+							<span class="status status-ok">{ h.LastBackup }</span>
+						}
+					</dd>
+				</div>
+				<div class="flex flex-wrap items-center justify-between gap-2 py-3">
+					<dt>Failed jobs, last 24 hours</dt>
+					<dd class="text-body-sm">
+						if h.FailedJobs > 0 {
+							<span class="status status-down">{ i64toa(h.FailedJobs) }</span>
+						} else {
+							<span class="status status-ok">None</span>
+						}
+					</dd>
+				</div>
+				<div class="flex flex-wrap items-center justify-between gap-2 py-3">
+					<dt>Jobs waiting to run</dt>
+					<dd class="text-body-sm">
+						if h.OldestWaiting != "" {
+							<span class="status status-down">Oldest waiting { h.OldestWaiting }</span>
+						} else {
+							<span class="status status-ok">Up to date</span>
+						}
+					</dd>
+				</div>
+				<div class="flex flex-wrap items-center justify-between gap-2 py-3">
+					<dt>Conversations kept</dt>
+					<dd class="text-body-sm"><a href="/settings/privacy" class="link">{ h.Retention }</a></dd>
+				</div>
+			</dl>
+			<p class="mt-2 text-caption text-stone-gray">Admins are told (and emailed) once a day when backups stop or jobs fail.</p>
 		</section>
 		<p class="mt-6 text-caption text-stone-gray">
 			Version <span class="tabular-nums">{ version }</span>

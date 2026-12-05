@@ -18,6 +18,7 @@ const heartbeat = 25 * time.Second
 // stream sends server-sent events for the topics until the browser leaves,
 // or until stillValid reports false.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, topics []string, stillValid func(context.Context) bool) {
+	defer s.streamOpened()()
 	rc := http.NewResponseController(w)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")

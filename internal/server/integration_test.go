@@ -34,6 +34,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/jobs"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
+	"github.com/wsbkhairulazryy/minochat/internal/monitor"
 	"github.com/wsbkhairulazryy/minochat/internal/notify"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/database"
@@ -41,6 +42,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/secretbox"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
+	"github.com/wsbkhairulazryy/minochat/internal/privacy"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/team"
@@ -140,7 +142,12 @@ type env struct {
 	integ  *integration.Service
 	// tickets runs the SLA check on demand (tests move the clock).
 	tickets *ticket.Service
+	files   *storage.Memory
+	privacy *privacy.Service
+	watcher *monitor.Watcher
 }
+
+const testMetricsToken = "test-metrics-token-0123456789"
 
 // newEnv creates a fresh database, migrates it and starts the server.
 func newEnv(t *testing.T) *env {
@@ -197,6 +204,8 @@ func newEnv(t *testing.T) *env {
 	notes := notify.NewService(hub, outbox, "http://minochat.test")
 	convs.SetNotifier(notes)
 	tickets := ticket.NewService(pool, hub, notes, convs, log, clk.now)
+	priv := privacy.NewService(pool, files, log, clk.now)
+	watcher := monitor.NewWatcher(pool, notes, log, 26*time.Hour)
 	jobs.BotDelay = 100 * time.Millisecond
 	jc, err := jobs.NewClient(pool, jobs.Deps{
 		Log: log, Queries: store.New(pool), Conversations: convs, Knowledge: kb, Assistant: bot, Tickets: tickets, FastPoll: true,
@@ -227,6 +236,10 @@ func newEnv(t *testing.T) *env {
 		Assistant:     bot,
 		Teams:         team.NewService(pool),
 		Tickets:       tickets,
+		Privacy:       priv,
+		Watcher:       watcher,
+		Metrics:       monitor.NewMetrics(pool),
+		MetricsToken:  testMetricsToken,
 		Hub:           hub,
 		Limiter:       ratelimit.NewMemory(),
 		BaseURL:       ts.URL,
@@ -243,7 +256,7 @@ func newEnv(t *testing.T) *env {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub, integ: integ, tickets: tickets}
+	return &env{t: t, url: ts.URL, pool: pool, outbox: outbox, auth: authSvc, clock: clk, hub: hub, integ: integ, tickets: tickets, files: files, privacy: priv, watcher: watcher}
 }
 
 // browser is an HTTP client with its own cookies.

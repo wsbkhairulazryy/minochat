@@ -271,6 +271,29 @@ customer sends "#1001" ──► answered at once from their own tickets (no AI,
 - **CSV export** (`/reports/export?kind=conversations|tickets|agents`) with a
   UTF-8 byte-order mark for Excel, and formula-looking cells prefixed with `'`.
 
+## Going live (Phase 8)
+
+- **Deploy kit** (`deploy/production/`): Docker Compose with Caddy
+  (automatic HTTPS, HSTS, no buffering for live updates), the app, a separate
+  worker, PostgreSQL with pgvector, Redis (append-only), nightly backups,
+  optional off-site copies (rclone) and optional on-server file storage.
+  `deploy.sh` pulls, migrates, starts and waits for `/readyz`; `restore.sh`
+  restores a dump. Step by step: `docs/DEPLOY.md`; incidents: `docs/RUNBOOK.md`.
+- **Release pipeline:** tags build and publish the image to GHCR and,
+  once enabled, deploy over SSH after approval (`.github/workflows/release.yml`).
+  CI also runs `govulncheck` and a Docker build.
+- **Production checks at start-up:** HTTPS `BASE_URL`, real SMTP, a non-example
+  `APP_SECRET_KEY`; the style guide and WhatsApp simulator are off.
+- **Monitoring:** `/metrics` (Prometheus, bearer token) with request
+  rates and times by route, live streams, job states, backup age and open
+  conversations; System status shows the last backup and job health; a
+  five-minute check notifies and emails admins once a day when backups stop,
+  jobs fail or the queue is stuck. `HEAD` works wherever `GET` does.
+- **PDPA:** retention period (nightly deletion), privacy notice link in the
+  widget, and per-customer data download and deletion (`internal/privacy`,
+  `docs/PDPA.md`).
+- **Load test:** `cmd/loadtest` (results in `docs/DEPLOY.md`).
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -287,5 +310,5 @@ customer sends "#1001" ──► answered at once from their own tickets (no AI,
 | 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | Done (Gemini free tier, fictional knowledge) |
 | 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | Done (routing by topic with Gemini) |
 | 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | Done |
-| 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | **Done** |
-| 8. Go-live | Backups, monitoring, data-protection (PDPA) tooling, load test, deploy pipeline | |
+| 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | Done |
+| 8. Go-live | Backups, monitoring, data-protection (PDPA) tooling, load test, deploy pipeline | **Done** (server, domain and accounts: owner) |

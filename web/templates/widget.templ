@@ -8,6 +8,8 @@ type WidgetView struct {
 	Hours   string // "Mon–Fri, 10:00–17:00 (Malaysia time)"
 	// AIName is set when the AI assistant answers website chats.
 	AIName string
+	// PrivacyURL links to the company's privacy notice, if set.
+	PrivacyURL string
 }
 
 // WidgetThreadView is the conversation as the customer sees it.
@@ -96,6 +98,11 @@ templ WidgetPage(v WidgetView) {
 						</button>
 					</div>
 					<p id="werror" class="error mt-1.5 empty:hidden" role="alert"></p>
+					if v.PrivacyURL != "" {
+						<p class="mt-1.5 text-center text-caption text-stone-gray">
+							How we use your messages: <a href={ templ.SafeURL(v.PrivacyURL) } class="link" target="_blank" rel="noopener noreferrer">privacy notice</a>
+						</p>
+					}
 				</form>
 			</div>
 		</body>

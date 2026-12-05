@@ -22,6 +22,8 @@ var ErrNotFound = errors.New("storage: not found")
 type Store interface {
 	Put(ctx context.Context, key string, data []byte, contentType string) error
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
+	// Delete removes a file; a missing file is not an error.
+	Delete(ctx context.Context, key string) error
 }
 
 // S3 stores files in a bucket.
@@ -79,6 +81,11 @@ func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) 
 	return obj, info.Size, nil
 }
 
+// Delete implements Store.
+func (s *S3) Delete(ctx context.Context, key string) error {
+	return s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
+}
+
 // Ping checks the bucket can be reached.
 func (s *S3) Ping(ctx context.Context) error {
 	_, err := s.client.BucketExists(ctx, s.bucket)
@@ -111,4 +118,20 @@ func (m *Memory) Get(_ context.Context, key string) (io.ReadCloser, int64, error
 		return nil, 0, ErrNotFound
 	}
 	return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
+}
+
+// Delete implements Store.
+func (m *Memory) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.files, key)
+	return nil
+}
+
+// Has reports whether a file exists (tests).
+func (m *Memory) Has(key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.files[key]
+	return ok
 }

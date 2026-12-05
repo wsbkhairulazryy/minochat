@@ -19,9 +19,11 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/conversation"
 	"github.com/wsbkhairulazryy/minochat/internal/integration"
 	"github.com/wsbkhairulazryy/minochat/internal/knowledge"
+	"github.com/wsbkhairulazryy/minochat/internal/monitor"
 	"github.com/wsbkhairulazryy/minochat/internal/org"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/ratelimit"
 	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
+	"github.com/wsbkhairulazryy/minochat/internal/privacy"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
 	"github.com/wsbkhairulazryy/minochat/internal/team"
@@ -71,8 +73,13 @@ type Deps struct {
 	Assistant     *assistant.Service
 	Teams         *team.Service
 	Tickets       *ticket.Service
-	Hub           realtime.Hub
-	Limiter       ratelimit.Limiter
+	Privacy       *privacy.Service
+	Watcher       *monitor.Watcher
+	// Metrics are served at /metrics to callers with MetricsToken.
+	Metrics      *monitor.Metrics
+	MetricsToken string
+	Hub          realtime.Hub
+	Limiter      ratelimit.Limiter
 	// BaseURL is this app's public address, used in the widget embed code.
 	BaseURL string
 }
@@ -92,6 +99,8 @@ func New(d Deps) *Server {
 func (s *Server) Routes() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
+	// HEAD works wherever GET does (uptime monitors use it).
+	r.Use(middleware.GetHead)
 	if s.Options.TrustProxyHeaders {
 		r.Use(middleware.RealIP)
 	}
@@ -103,6 +112,7 @@ func (s *Server) Routes() http.Handler {
 	r.Use(http.NewCrossOriginProtection().Handler)
 
 	r.Get("/healthz", s.handleHealthz)
+	r.Handle("/metrics", s.handleMetrics())
 	r.Get("/readyz", s.handleReadyz)
 	r.Handle("/static/*", http.StripPrefix("/static/", staticHandler()))
 
@@ -247,6 +257,10 @@ func (s *Server) Routes() http.Handler {
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings", s.handleSettings)
 			r.With(s.require(auth.PermSettingsManage)).Get("/settings/website-chat", s.handleWebsiteChatForm)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings/csat", s.handleCSATSetting)
+			r.With(s.require(auth.PermPrivacy)).Get("/settings/privacy", s.handlePrivacySettings)
+			r.With(s.require(auth.PermPrivacy)).Post("/settings/privacy", s.handlePrivacySave)
+			r.With(s.require(auth.PermPrivacy)).Get("/contacts/{id}/export", s.handleContactExport)
+			r.With(s.require(auth.PermPrivacy)).Post("/contacts/{id}/delete", s.handleContactDelete)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings/widget", s.handleWidgetSettings)
 			r.Group(func(r chi.Router) {
 				r.Use(s.require(auth.PermSettingsManage))
@@ -306,7 +320,12 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, templates.StatusPage(s.Version))
+	h, err := s.healthView(r)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, templates.StatusPage(s.Version, h))
 }
 
 // handleStatus returns the HTML fragment HTMX swaps into the status page.
@@ -374,6 +393,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		start := time.Now()
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
+		s.observe(r, ww.Status(), time.Since(start))
 		s.Log.Info("http request",
 			"method", r.Method,
 			"path", r.URL.Path,

@@ -15,6 +15,12 @@ type Querier interface {
 	AddTeamMember(ctx context.Context, arg AddTeamMemberParams) error
 	// Succeeds only if the step is newer than the last one used.
 	AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPStepParams) (int64, error)
+	// Claims the alert if it wasn't sent in the last day; false otherwise.
+	AlertDue(ctx context.Context, kind string) (bool, error)
+	// Tickets stay for reports, without the customer's details.
+	AnonymiseContactTickets(ctx context.Context, contactID *uuid.UUID) (int64, error)
+	AnonymiseConversationTickets(ctx context.Context, conversationID *uuid.UUID) error
+	ClearAlert(ctx context.Context, kind string) error
 	ClearTeamMembers(ctx context.Context, teamID uuid.UUID) error
 	CloseConversation(ctx context.Context, id uuid.UUID) error
 	// Resolved tickets close by themselves after a while.
@@ -51,8 +57,16 @@ type Querier interface {
 	CreateTicketEvent(ctx context.Context, arg CreateTicketEventParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error)
+	// Conversations, messages, identities and ratings go with it.
+	DeleteContact(ctx context.Context, arg DeleteContactParams) (int64, error)
+	// Comments may hold personal details; only automatic history is kept.
+	DeleteContactTicketEvents(ctx context.Context, contactID *uuid.UUID) error
+	DeleteConversation(ctx context.Context, id uuid.UUID) error
+	// Contacts left with no conversations and not seen since the cut-off.
+	DeleteIdleContacts(ctx context.Context, arg DeleteIdleContactsParams) (int64, error)
 	DeleteKBChunks(ctx context.Context, documentID uuid.UUID) error
 	DeleteKBDocument(ctx context.Context, arg DeleteKBDocumentParams) (int64, error)
+	DeleteOldTickets(ctx context.Context, arg DeleteOldTicketsParams) (int64, error)
 	// Keeps 30 days of history for the record, then removes rows.
 	DeleteOldUserSessions(ctx context.Context) (int64, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
@@ -95,25 +109,40 @@ type Querier interface {
 	// The assistant answers again; the conversation leaves the agent's queue.
 	HandBackToBot(ctx context.Context, id uuid.UUID) error
 	HasCSATResponse(ctx context.Context, conversationID uuid.UUID) (bool, error)
+	// ---- monitoring -----------------------------------------------------------------
+	LastBackup(ctx context.Context) (BackupRun, error)
+	LastGoodBackup(ctx context.Context) (BackupRun, error)
 	LatestContactMessageID(ctx context.Context, conversationID uuid.UUID) (int64, error)
+	ListAdmins(ctx context.Context, organizationID uuid.UUID) ([]User, error)
 	// Everyone active, with how many open conversations they have.
 	ListAgentLoad(ctx context.Context, organizationID uuid.UUID) ([]ListAgentLoadRow, error)
 	// Newest first. Pass before_id = 0 for the first page.
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	ListAutoAssignOrganizations(ctx context.Context) ([]uuid.UUID, error)
 	ListContactConversations(ctx context.Context, contactID uuid.UUID) ([]Conversation, error)
+	ListContactIdentities(ctx context.Context, contactID uuid.UUID) ([]ListContactIdentitiesRow, error)
+	ListContactMediaKeys(ctx context.Context, contactID uuid.UUID) ([]string, error)
+	// Every message in the contact's conversations, for a data export.
+	ListContactMessages(ctx context.Context, contactID uuid.UUID) ([]ListContactMessagesRow, error)
+	ListContactRatings(ctx context.Context, contactID uuid.UUID) ([]ListContactRatingsRow, error)
 	// Newest activity first; search matches name or email.
 	ListContacts(ctx context.Context, arg ListContactsParams) ([]ListContactsRow, error)
+	ListConversationMediaKeys(ctx context.Context, conversationID uuid.UUID) ([]string, error)
 	// view is 'unassigned', 'mine', 'bot' or 'all'. Customers waiting longest come first.
 	// Unassigned leaves out conversations the AI assistant is still answering.
 	// team is '' (every team), 'none' (the general queue) or a team's id.
 	ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error)
+	// Closed conversations with no activity since the cut-off.
+	ListExpiredConversations(ctx context.Context, arg ListExpiredConversationsParams) ([]uuid.UUID, error)
 	ListIntegrations(ctx context.Context, organizationID uuid.UUID) ([]Integration, error)
 	ListKBDocuments(ctx context.Context, organizationID uuid.UUID) ([]ListKBDocumentsRow, error)
 	ListLiveUserSessions(ctx context.Context, userID uuid.UUID) ([]UserSession, error)
 	// The newest 200 messages, oldest first.
 	ListMessages(ctx context.Context, conversationID uuid.UUID) ([]ListMessagesRow, error)
 	ListNotifications(ctx context.Context, userID uuid.UUID) ([]Notification, error)
+	ListOrganizationIDs(ctx context.Context) ([]uuid.UUID, error)
+	// ---- retention -------------------------------------------------------------------
+	ListRetentionOrganizations(ctx context.Context) ([]ListRetentionOrganizationsRow, error)
 	// Active tickets with a target that is due by the given time and not yet
 	// warned about or breached. Pending tickets wait on the customer, so their
 	// resolution target is paused.
@@ -224,6 +253,8 @@ type Querier interface {
 	UpdateDeliveryByExternalID(ctx context.Context, arg UpdateDeliveryByExternalIDParams) (uuid.UUID, error)
 	UpdateIntegration(ctx context.Context, arg UpdateIntegrationParams) (Integration, error)
 	UpdateOrganizationSettings(ctx context.Context, arg UpdateOrganizationSettingsParams) (Organization, error)
+	// ---- privacy (PDPA) ---------------------------------------------------------
+	UpdatePrivacySettings(ctx context.Context, arg UpdatePrivacySettingsParams) (Organization, error)
 	UpdateRoutingSettings(ctx context.Context, arg UpdateRoutingSettingsParams) (Organization, error)
 	UpdateSavedReply(ctx context.Context, arg UpdateSavedReplyParams) (SavedReply, error)
 	UpdateTeam(ctx context.Context, arg UpdateTeamParams) (Team, error)

@@ -52,7 +52,7 @@ templ ContactsPage(rows []ContactRow, search string) {
 	}
 }
 
-templ ContactPage(id string, title string, f Form, convs []PrevConversation, firstSeen string) {
+templ ContactPage(id string, title string, f Form, convs []PrevConversation, firstSeen string, privacy bool) {
 	@AppLayout(title, NavContacts) {
 		@BackLink("/contacts", "All contacts")
 		@PageHeader(title, "First seen "+firstSeen)
@@ -86,5 +86,31 @@ templ ContactPage(id string, title string, f Form, convs []PrevConversation, fir
 				</ul>
 			</section>
 		</div>
+		if privacy {
+			@customerData(id, title)
+		}
 	}
+}
+
+// customerData handles a customer's data requests (PDPA).
+templ customerData(id, title string) {
+	<section class="card mt-6 max-w-4xl space-y-4 p-6" aria-labelledby="data-heading">
+		<div>
+			<h2 id="data-heading" class="text-label font-emphasis">Customer data (PDPA)</h2>
+			<p class="mt-1 max-w-2xl text-body-sm text-stone-gray">
+				For when this customer asks for a copy of their data, or asks you to delete it. Both are recorded in the audit log.
+			</p>
+		</div>
+		<a href={ templ.SafeURL("/contacts/" + id + "/export") } class="btn btn-secondary" hx-boost="false">Download their data</a>
+		<form method="post" action={ templ.SafeURL("/contacts/" + id + "/delete") } class="space-y-3 border-t border-soft-mist pt-4" hx-confirm={ "Delete everything about " + title + "? This can't be undone." } novalidate>
+			<p class="max-w-2xl text-body-sm">
+				Deleting removes their details, conversations, messages, attachments and ratings. Their tickets stay for reports, without their details or comments.
+			</p>
+			<div>
+				<label for="confirm" class="label">Type DELETE to confirm</label>
+				<input id="confirm" name="confirm" class="input w-48" autocomplete="off"/>
+			</div>
+			<button type="submit" class="btn btn-ghost border border-danger/40 text-danger">Delete their data</button>
+		</form>
+	</section>
 }
