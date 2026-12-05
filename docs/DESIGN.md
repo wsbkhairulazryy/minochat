@@ -101,6 +101,9 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
 - Left-align headings and paragraphs; don't centre text longer than two lines.
 - Don't add new accent colours (blue, green, red) for decoration.
 - The page header is sticky, semi-transparent and blurred, with a 1px bottom border.
+  It is always full width, so the logo and menu stay in the same place on
+  every page; page content below is centred (max 1200px), except the inbox,
+  which uses the full width for its columns.
 - Inline `<script>` and `onclick=` are blocked by the security policy. Use HTMX attributes, or a file in `web/static/js`.
 - Every tap target is at least 44px tall on phones (buttons, tabs, menu items,
   checkbox rows). Make the whole label clickable for checkboxes and radios.

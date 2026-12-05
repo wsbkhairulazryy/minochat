@@ -44,7 +44,8 @@ templ AppLayout(title string, active Nav) {
 templ AppShell(title string, active Nav, wide bool) {
 	@Layout(title) {
 		<header class="sticky top-0 z-10 border-b border-soft-mist bg-warm-parchment/80 backdrop-blur-md">
-			<div class={ "mx-auto flex h-16 items-center gap-1 px-4 sm:gap-4 sm:px-6 lg:gap-8", templ.KV("max-w-[1200px]", !wide) }>
+			<!-- Full width on every page, so the navigation never moves; page content below may be centred. -->
+			<div class="flex h-16 items-center gap-1 px-4 sm:gap-4 sm:px-6 lg:gap-8">
 				<a href="/" class="shrink-0 text-label font-emphasis tracking-tight">MinoChat</a>
 				if v := viewerFrom(ctx); v != nil && v.Must2FA {
 					<div class="flex-1"></div>
