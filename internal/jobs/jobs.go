@@ -52,6 +52,8 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 	river.AddWorker(workers, &DownloadMediaWorker{Conversations: deps.Conversations})
 	river.AddWorker(workers, &IndexDocumentWorker{Knowledge: deps.Knowledge})
 	river.AddWorker(workers, &BotReplyWorker{Assistant: deps.Assistant})
+	river.AddWorker(workers, &RouteConversationWorker{Assistant: deps.Assistant})
+	river.AddWorker(workers, &AssignWaitingWorker{Conversations: deps.Conversations, Queries: deps.Queries})
 
 	cfg := &river.Config{Logger: deps.Log, Workers: workers}
 	if deps.FastPoll {
@@ -67,6 +69,13 @@ func NewClient(pool *pgxpool.Pool, deps Deps, work bool) (*Client, error) {
 				river.PeriodicInterval(5*time.Minute),
 				func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
 				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			// A safety net: hands out conversations to agents who came
+			// online or freed up without a request that triggered it.
+			river.NewPeriodicJob(
+				river.PeriodicInterval(time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return AssignWaitingArgs{}, nil },
+				nil,
 			),
 			river.NewPeriodicJob(
 				river.PeriodicInterval(24*time.Hour),
@@ -334,5 +343,85 @@ func (q Queue) BotReply(ctx context.Context, tx pgx.Tx, orgID, convID uuid.UUID,
 // IndexDocument queues a knowledge-base document for embedding, as part of tx.
 func (q Queue) IndexDocument(ctx context.Context, tx pgx.Tx, orgID, docID uuid.UUID) error {
 	_, err := q.Client.InsertTx(ctx, tx, IndexDocumentArgs{OrganizationID: orgID, DocumentID: docID}, nil)
+	return err
+}
+
+// ---- routing ------------------------------------------------------------------
+
+// RouteConversationArgs picks the team for a conversation waiting for a person.
+type RouteConversationArgs struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	ConversationID uuid.UUID `json:"conversation_id"`
+	MessageID      int64     `json:"message_id,omitempty"`
+}
+
+// Kind names the job in the queue.
+func (RouteConversationArgs) Kind() string { return "route_conversation" }
+
+// InsertOpts: Gemini problems fall back to the general queue inside, so
+// retries are only for database trouble.
+func (RouteConversationArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 3} }
+
+// RouteConversationWorker routes conversations.
+type RouteConversationWorker struct {
+	river.WorkerDefaults[RouteConversationArgs]
+	Assistant *assistant.Service
+}
+
+// Work routes the conversation.
+func (w *RouteConversationWorker) Work(ctx context.Context, job *river.Job[RouteConversationArgs]) error {
+	return w.Assistant.Route(ctx, job.Args.OrganizationID, job.Args.ConversationID, job.Args.MessageID)
+}
+
+// Timeout allows for Gemini's retries.
+func (w *RouteConversationWorker) Timeout(*river.Job[RouteConversationArgs]) time.Duration {
+	return 2 * time.Minute
+}
+
+// AssignWaitingArgs hands out waiting conversations: for one company, or
+// for every company when OrganizationID is zero (the periodic run).
+type AssignWaitingArgs struct {
+	OrganizationID uuid.UUID `json:"organization_id,omitempty"`
+}
+
+// Kind names the job in the queue.
+func (AssignWaitingArgs) Kind() string { return "assign_waiting" }
+
+// AssignWaitingWorker runs the assignment.
+type AssignWaitingWorker struct {
+	river.WorkerDefaults[AssignWaitingArgs]
+	Conversations *conversation.Service
+	Queries       store.Querier
+}
+
+// Work assigns.
+func (w *AssignWaitingWorker) Work(ctx context.Context, job *river.Job[AssignWaitingArgs]) error {
+	if job.Args.OrganizationID != uuid.Nil {
+		_, err := w.Conversations.AssignWaiting(ctx, job.Args.OrganizationID)
+		return err
+	}
+	ids, err := w.Queries.ListAutoAssignOrganizations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := w.Conversations.AssignWaiting(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RouteConversation queues routing a moment after the customer's message
+// (so several quick messages are read together), as part of tx.
+func (q Queue) RouteConversation(ctx context.Context, tx pgx.Tx, orgID, convID uuid.UUID, messageID int64) error {
+	_, err := q.Client.InsertTx(ctx, tx, RouteConversationArgs{OrganizationID: orgID, ConversationID: convID, MessageID: messageID},
+		&river.InsertOpts{ScheduledAt: time.Now().Add(BotDelay)})
+	return err
+}
+
+// AssignWaiting queues handing out waiting conversations.
+func (q Queue) AssignWaiting(ctx context.Context, orgID uuid.UUID) error {
+	_, err := q.Client.Insert(ctx, AssignWaitingArgs{OrganizationID: orgID}, nil)
 	return err
 }

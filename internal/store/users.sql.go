@@ -56,7 +56,7 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (organization_id, email, name, password_hash, role)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step
+RETURNING id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step, availability, last_active_at, last_assigned_at
 `
 
 type CreateUserParams struct {
@@ -91,6 +91,9 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.TotpSecretEnc,
 		&i.TotpEnabledAt,
 		&i.TotpLastStep,
+		&i.Availability,
+		&i.LastActiveAt,
+		&i.LastAssignedAt,
 	)
 	return i, err
 }
@@ -123,7 +126,7 @@ func (q *Queries) EnableUserTOTP(ctx context.Context, arg EnableUserTOTPParams) 
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step FROM users
+SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step, availability, last_active_at, last_assigned_at FROM users
 WHERE email = $1
 `
 
@@ -145,12 +148,15 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.TotpSecretEnc,
 		&i.TotpEnabledAt,
 		&i.TotpLastStep,
+		&i.Availability,
+		&i.LastActiveAt,
+		&i.LastAssignedAt,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step FROM users
+SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step, availability, last_active_at, last_assigned_at FROM users
 WHERE id = $1
 `
 
@@ -172,12 +178,15 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.TotpSecretEnc,
 		&i.TotpEnabledAt,
 		&i.TotpLastStep,
+		&i.Availability,
+		&i.LastActiveAt,
+		&i.LastAssignedAt,
 	)
 	return i, err
 }
 
 const getUserInOrganization = `-- name: GetUserInOrganization :one
-SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step FROM users
+SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step, availability, last_active_at, last_assigned_at FROM users
 WHERE id = $1 AND organization_id = $2
 `
 
@@ -204,12 +213,15 @@ func (q *Queries) GetUserInOrganization(ctx context.Context, arg GetUserInOrgani
 		&i.TotpSecretEnc,
 		&i.TotpEnabledAt,
 		&i.TotpLastStep,
+		&i.Availability,
+		&i.LastActiveAt,
+		&i.LastAssignedAt,
 	)
 	return i, err
 }
 
 const listUsersByOrganization = `-- name: ListUsersByOrganization :many
-SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step FROM users
+SELECT id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step, availability, last_active_at, last_assigned_at FROM users
 WHERE organization_id = $1
 ORDER BY status, name
 `
@@ -238,6 +250,9 @@ func (q *Queries) ListUsersByOrganization(ctx context.Context, organizationID uu
 			&i.TotpSecretEnc,
 			&i.TotpEnabledAt,
 			&i.TotpLastStep,
+			&i.Availability,
+			&i.LastActiveAt,
+			&i.LastAssignedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -324,7 +339,7 @@ func (q *Queries) UpdateUserName(ctx context.Context, arg UpdateUserNameParams) 
 const updateUserProfile = `-- name: UpdateUserProfile :one
 UPDATE users SET name = $2, role = $3
 WHERE id = $1
-RETURNING id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step
+RETURNING id, organization_id, email, name, password_hash, role, status, last_login_at, created_at, updated_at, auth_version, totp_secret_enc, totp_enabled_at, totp_last_step, availability, last_active_at, last_assigned_at
 `
 
 type UpdateUserProfileParams struct {
@@ -351,6 +366,9 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		&i.TotpSecretEnc,
 		&i.TotpEnabledAt,
 		&i.TotpLastStep,
+		&i.Availability,
+		&i.LastActiveAt,
+		&i.LastAssignedAt,
 	)
 	return i, err
 }

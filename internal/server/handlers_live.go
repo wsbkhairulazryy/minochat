@@ -80,9 +80,20 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 		topics = append(topics, realtime.ConvTopic(id.String()))
 	}
 
+	// While the stream is open the person counts as online, for automatic
+	// assignment. Coming online hands out waiting conversations.
 	sessionID := currentSession(ctx).ID
+	if err := s.Conversations.CheckIn(ctx, u); err != nil {
+		s.Log.Warn("check-in failed", "err", err)
+	}
 	s.stream(w, r, topics, func(ctx context.Context) bool {
-		_, err := s.Queries.GetSessionUser(ctx, sessionID)
-		return err == nil
+		su, err := s.Queries.GetSessionUser(ctx, sessionID)
+		if err != nil {
+			return false
+		}
+		if err := s.Conversations.CheckIn(ctx, su.User); err != nil {
+			s.Log.Warn("check-in failed", "err", err)
+		}
+		return true
 	})
 }

@@ -90,6 +90,10 @@
       f.reset();
       var err = f.querySelector("[data-form-error]");
       if (err) err.textContent = "";
+      var note = f.querySelector("#suggest-note");
+      if (note) note.textContent = "";
+      var box = f.querySelector("textarea#reply");
+      if (box) box.rows = 2;
       var ta = f.querySelector("textarea");
       if (ta) ta.focus();
     }
@@ -126,5 +130,99 @@
     open.removeAttribute("open");
     var s = open.querySelector("summary");
     if (s) s.focus();
+  });
+
+  // ---- Composer: Reply or Note, and saved replies ------------------------------
+  function replyBox() { return document.getElementById("reply"); }
+
+  // The box says who will read it.
+  function syncMode(form) {
+    var ta = form && form.querySelector("textarea#reply");
+    if (!ta) return;
+    var note = form.querySelector('input[name="mode"][value="note"]');
+    if (!ta.dataset.replyPlaceholder) ta.dataset.replyPlaceholder = ta.placeholder;
+    ta.placeholder = note && note.checked ? ta.dataset.notePlaceholder : ta.dataset.replyPlaceholder;
+  }
+  document.addEventListener("change", function (e) {
+    if (e.target.matches && e.target.matches('input[name="mode"]')) {
+      syncMode(e.target.form);
+      var ta = replyBox();
+      if (ta) ta.focus();
+    }
+  });
+  document.addEventListener("reset", function (e) {
+    setTimeout(function () { syncMode(e.target); }, 0);
+  });
+
+  function picker() { return document.querySelector("[data-replies-picker]"); }
+
+  // Puts text in the message box, replacing a typed /shortcut.
+  function insertReply(text) {
+    var ta = replyBox();
+    if (!ta) return;
+    if (/^\/\S*$/.test(ta.value) || ta.value.trim() === "") {
+      ta.value = text;
+    } else {
+      var start = ta.selectionStart, end = ta.selectionEnd;
+      ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
+    }
+    var p = picker();
+    if (p) p.open = false;
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-insert]");
+    if (b) insertReply(b.getAttribute("data-insert"));
+  });
+
+  // Typing / at the start of an empty box opens the saved replies and
+  // searches them as you type.
+  document.addEventListener("input", function (e) {
+    var ta = e.target;
+    if (!ta.matches || !ta.matches("textarea#reply")) return;
+    var m = /^\/(\S*)$/.exec(ta.value);
+    var p = picker();
+    if (!p) return;
+    var search = p.querySelector('input[type="search"]');
+    if (m) {
+      if (!p.open) p.open = true;
+      if (search && search.value !== m[1]) {
+        search.value = m[1];
+        if (window.htmx) htmx.trigger(search, "input");
+      }
+    } else if (p.open && ta.value.charAt(0) !== "/") {
+      p.open = false;
+    }
+  });
+  // While the list is open from a /shortcut, Enter picks the first match
+  // and Escape closes it.
+  document.addEventListener("keydown", function (e) {
+    var ta = e.target;
+    if (!ta.matches || !ta.matches("textarea#reply")) return;
+    var p = picker();
+    if (!p || !p.open || ta.value.charAt(0) !== "/") return;
+    if (e.key === "Enter" && !e.shiftKey) {
+      var first = p.querySelector("[data-insert]");
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (first) insertReply(first.getAttribute("data-insert"));
+    } else if (e.key === "Escape") {
+      p.open = false;
+    }
+  }, true);
+
+  // A suggested draft replaces the box; put the cursor at its end.
+  document.addEventListener("htmx:afterSwap", function (e) {
+    if (e.detail.target && e.detail.target.id === "reply") {
+      var ta = replyBox();
+      if (ta) {
+        // Grow to show the whole draft (up to 10 lines).
+        while (ta.scrollHeight > ta.clientHeight && ta.rows < 10) ta.rows++;
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+        syncMode(ta.form);
+      }
+    }
   });
 })();

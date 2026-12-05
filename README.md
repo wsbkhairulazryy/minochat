@@ -77,6 +77,20 @@ New conversations are answered by the assistant (see the inbox's **AI** tab)
 until it hands over or an agent takes over. To check the real API from the
 command line: `GEMINI_LIVE=1 GEMINI_API_KEY=... go test -run Live ./internal/gemini/`.
 
+### Trying teams and automatic assignment
+
+1. **Settings → Teams → Add a team**: for example *Technical support* with
+   "Wi-Fi setup, pairing, blinking lights, faults and warranty repairs", and
+   tick who's in it.
+2. Invite an agent under **Users**, log in as them in another browser and
+   leave the inbox open (they're **Available** in the account menu).
+3. Ask a matching question in the website chat (and ask for a person if the
+   assistant is on). The conversation is sent to the team and given to the
+   agent, with a short summary.
+4. In the conversation: type **/** for saved replies (add them under
+   **Saved replies**), switch to **Note for your team** for internal notes,
+   try **Suggest a reply** and **Summarise**, or **Hand back to Mino**.
+
 Run `make help` for every command.
 
 ## Dev services

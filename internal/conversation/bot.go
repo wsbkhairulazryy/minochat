@@ -94,7 +94,10 @@ func (s *Service) PostBotReply(ctx context.Context, orgID, convID uuid.UUID, in 
 		}); err != nil {
 			return err
 		}
-		return q.SetBotActive(ctx, store.SetBotActiveParams{ID: convID, HandoffReason: in.Reason})
+		if err := q.SetBotActive(ctx, store.SetBotActiveParams{ID: convID, HandoffReason: in.Reason}); err != nil {
+			return err
+		}
+		return s.queue.RouteConversation(ctx, tx, orgID, convID, 0)
 	})
 	if err != nil {
 		return err

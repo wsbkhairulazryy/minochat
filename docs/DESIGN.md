@@ -64,15 +64,22 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
 | `link` | Violet link that underlines on hover. |
 | `link back-link` | "← Up one level" link. 44px tap area without taking more room. Use the `BackLink` template. |
 | `table-stack` | Add to a `<table>`: on phones each row becomes a small card. Put `data-label="…"` on cells whose meaning isn't obvious without the column heading. |
+| `composer` + `composer-mode` | The message box with its Reply / Note switch (radio buttons styled as tabs). In Note mode the box gets a dashed violet border and the button says "Add note". |
+| Saved replies picker | A `<details>` above the composer; typing **/** opens it. Items are buttons with `data-insert`; `app.js` puts the text in the box. |
+| Agent notes | Right-aligned, white with a dashed violet border and "Note for your team · the customer can't see this". Automatic notes stay centred. |
+| `htmx-request-show` / `htmx-request-hide` | Swap a button's label while its request runs ("Summarise" → "Summarising…"). |
 | `SettingsTabs` (template) | Underlined tabs across the settings pages. One page per tab; no "← Company settings" links. |
 
 ## Navigation
 
-- From 1024px (`lg`) the header shows every section in a row. Below that it
+- From 1280px (`xl`) the header shows every section in a row. Below that it
   shows Inbox (with its count) and a **Menu** button that opens the rest.
 - Order: daily work first (Inbox, Contacts, Knowledge), then admin (Users,
   Audit log, System status, Settings).
 - Header menus are `<details>`; `app.js` closes them on Escape or a click outside.
+- The avatar carries a small dot: green (`success`) when the person is
+  Available for chats, grey when Away. The account menu switches it, with
+  the word next to it.
 
 ## Rules
 

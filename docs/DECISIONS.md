@@ -2,6 +2,24 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 5 defaults (5 December 2026)
+
+Chosen while building Phase 5, following decision 16 (routing by question);
+change any of them by asking.
+
+| Topic | Default |
+|---|---|
+| Teams | Admins create teams (Settings → Teams) with a description of their topics; someone can be in several teams. Up to 20 teams |
+| Routing | When a customer needs a person, Gemini reads the conversation and picks the team whose description fits, and writes a one-line summary for agents. Not clear (just "hi") or no Gemini: the general queue, and each new message is routed again (up to 5) |
+| Automatic assignment | **On** by default: to the team member with the fewest open conversations who is **Available** and has MinoChat open; ties go to whoever waited longest for one. A team with no members can go to anyone |
+| Limit per agent | 5 open conversations (1–50, Settings → Teams) |
+| Agent status | Available or Away, chosen in the account menu; "online" means MinoChat is open in a browser (checked every 25 s, offline after 90 s) |
+| When agents go offline | Their conversations stay with them; supervisors reassign if needed |
+| Saved replies | Shared by the whole company; supervisors and admins manage them; `{name}`, `{agent}`, `{company}` filled in |
+| Notes | Anyone can add an internal note; customers never see notes |
+| Handing back | Any agent can give a conversation back to the AI assistant when it's on for that channel; it answers the customer's next message |
+| AI help for agents | "Suggest a reply" drafts from the knowledge base for the agent to edit; "Summarise" writes three lines for whoever picks the conversation up. Both use the free Gemini key |
+
 ## Phase 4 (5 December 2026)
 
 | Topic | Decision |
@@ -59,7 +77,7 @@ Chosen while building Phase 2; change any of them by asking.
 | 13 | Widget website | Domain to be decided later | Open |
 | 14 | Widget pre-chat form | Name and email optional | Done |
 | 15 | Business hours | Monday to Friday, 10:00 to 17:00 (Malaysia time) | Done; drives the widget's online status and away message |
-| 16 | Routing | Conversations are assigned **automatically according to the customer's question** (AI classifies the topic, then routes to the matching team, least busy agent first) | Phase 5 |
+| 16 | Routing | Conversations are assigned **automatically according to the customer's question** (AI classifies the topic, then routes to the matching team, least busy agent first) | Done (Phase 5) |
 | 17 | WhatsApp testing | Start with Meta's free test number, which needs no business verification; verification is needed before going live | Phase 3 |
 | 18 | Email provider | **Mailgun** over SMTP (settings in `.env.example`) | Configure at go-live |
 | 19 | Hosting | Not decided. Claude and ChatGPT can't host a server application; a VPS or cloud host is needed | Open, needed by Phase 8 |

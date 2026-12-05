@@ -48,6 +48,11 @@ type Queue interface {
 	DownloadMedia(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, messageID int64) error
 	ProcessWhatsAppWebhook(ctx context.Context, integrationID uuid.UUID, payload []byte) error
 	BotReply(ctx context.Context, tx pgx.Tx, orgID, convID uuid.UUID, messageID int64) error
+	// RouteConversation picks a team for a conversation waiting for a person,
+	// then hands out waiting conversations.
+	RouteConversation(ctx context.Context, tx pgx.Tx, orgID, convID uuid.UUID, messageID int64) error
+	// AssignWaiting hands out waiting conversations to available agents.
+	AssignWaiting(ctx context.Context, orgID uuid.UUID) error
 }
 
 // Service implements the rules.
@@ -322,6 +327,12 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 			// it hands over to a person.
 			return s.queue.BotReply(ctx, tx, o.ID, conv.ID, msg.ID)
 		}
+		if conv.AssigneeID == nil {
+			// Waiting for a person: choose the team's queue and hand it out.
+			if err := s.queue.RouteConversation(ctx, tx, o.ID, conv.ID, msg.ID); err != nil {
+				return err
+			}
+		}
 		if !org.IsOpen(o, now) && (conv.LastAutoReplyAt == nil || now.Sub(*conv.LastAutoReplyAt) > autoReplyGap) {
 			if err := s.sendAway(ctx, tx, o, conv, now); err != nil {
 				return err
@@ -495,6 +506,9 @@ func (s *Service) Assign(ctx context.Context, agent store.User, id uuid.UUID, as
 	if err := q.SetConversationAssignee(ctx, store.SetConversationAssigneeParams{ID: id, AssigneeID: assignee}); err != nil {
 		return err
 	}
+	if assignee != nil {
+		_ = q.TouchUserAssigned(ctx, *assignee)
+	}
 	s.publishChange(ctx, c, realtime.EventConversation)
 	return nil
 }
@@ -515,6 +529,10 @@ func (s *Service) SetClosed(ctx context.Context, agent store.User, id uuid.UUID,
 		return err
 	}
 	s.publishChange(ctx, c, realtime.EventConversation)
+	if closed && c.AssigneeID != nil && s.queue != nil {
+		// The agent has room for another conversation.
+		return s.queue.AssignWaiting(ctx, agent.OrganizationID)
+	}
 	return nil
 }
 
@@ -528,18 +546,22 @@ func (s *Service) publishChange(ctx context.Context, c store.GetConversationRow,
 	}
 }
 
-// List returns the conversations in one inbox view.
+// List returns the conversations in one inbox view: unassigned, mine, bot,
+// all, closed, or a team's open conversations ("team:<id>", or "team:none"
+// for the general queue).
 func (s *Service) List(ctx context.Context, agent store.User, view string) ([]store.ListConversationsRow, error) {
-	status, v := store.ConversationStatusOpen, view
-	switch view {
-	case "unassigned", "mine", "all", "bot":
-	case "closed":
+	status, v, team := store.ConversationStatusOpen, view, ""
+	switch {
+	case view == "unassigned", view == "mine", view == "all", view == "bot":
+	case view == "closed":
 		status, v = store.ConversationStatusClosed, "all"
+	case strings.HasPrefix(view, "team:"):
+		v, team = "all", strings.TrimPrefix(view, "team:")
 	default:
 		return nil, ErrNotFound
 	}
 	return store.New(s.pool).ListConversations(ctx, store.ListConversationsParams{
-		OrganizationID: agent.OrganizationID, Status: status, View: v, UserID: agent.ID,
+		OrganizationID: agent.OrganizationID, Status: status, View: v, UserID: agent.ID, Team: team,
 	})
 }
 

@@ -17,6 +17,9 @@ type Viewer struct {
 	CanSystem    bool
 	CanSettings  bool
 	CanKnowledge bool
+	CanReplies   bool // manage saved replies
+	// Available: takes new conversations automatically.
+	Available bool
 	// Must2FA is set until the person sets up two-step login; the
 	// navigation is hidden because nothing else is open to them yet.
 	Must2FA bool
@@ -71,6 +74,7 @@ const (
 	NavAccount   Nav = "account"
 	NavSettings  Nav = "settings"
 	NavKnowledge Nav = "knowledge"
+	NavReplies   Nav = "replies"
 )
 
 // Form holds submitted values and their errors for re-displaying a form.

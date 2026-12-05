@@ -40,6 +40,12 @@ const (
 	KnowledgeAdded       = "knowledge.added"
 	KnowledgeDeleted     = "knowledge.deleted"
 	AISettingsUpdated    = "ai.settings_updated"
+	TeamCreated          = "team.created"
+	TeamUpdated          = "team.updated"
+	TeamDeleted          = "team.deleted"
+	RoutingUpdated       = "routing.updated"
+	SavedReplyChanged    = "saved_reply.changed"
+	SavedReplyDeleted    = "saved_reply.deleted"
 )
 
 // Labels are human-readable names for the actions.
@@ -72,6 +78,12 @@ var Labels = map[string]string{
 	KnowledgeAdded:       "Added to the knowledge base",
 	KnowledgeDeleted:     "Removed from the knowledge base",
 	AISettingsUpdated:    "Changed the AI assistant",
+	TeamCreated:          "Created a team",
+	TeamUpdated:          "Changed a team",
+	TeamDeleted:          "Deleted a team",
+	RoutingUpdated:       "Changed automatic assignment",
+	SavedReplyChanged:    "Saved a reply",
+	SavedReplyDeleted:    "Deleted a saved reply",
 }
 
 // Entry is one audit record.

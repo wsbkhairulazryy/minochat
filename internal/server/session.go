@@ -135,6 +135,8 @@ func viewerFor(u store.User) *templates.Viewer {
 		CanSystem:    auth.Can(u.Role, auth.PermSystemView),
 		CanSettings:  auth.Can(u.Role, auth.PermSettingsManage),
 		CanKnowledge: auth.Can(u.Role, auth.PermKnowledge),
+		CanReplies:   auth.Can(u.Role, auth.PermRepliesManage),
+		Available:    u.Availability == store.UserAvailabilityAvailable,
 		Must2FA:      u.TotpEnabledAt == nil,
 	}
 }

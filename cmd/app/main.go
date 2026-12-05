@@ -41,6 +41,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/server"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
+	"github.com/wsbkhairulazryy/minochat/internal/team"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 )
 
@@ -229,6 +230,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Files:         a.files,
 		Knowledge:     a.kb,
 		Assistant:     a.bot,
+		Teams:         team.NewService(a.pool),
 		Hub:           a.hub,
 		Limiter:       a.limit,
 		BaseURL:       cfg.BaseURL,

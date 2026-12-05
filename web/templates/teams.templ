@@ -1,0 +1,215 @@
+package templates
+
+// TeamRow is one team in the list.
+type TeamRow struct {
+	ID          string
+	Name        string
+	Description string
+	Members     []string
+}
+
+// AgentRow is one person and whether they're taking conversations.
+type AgentRow struct {
+	Name      string
+	Role      string
+	State     string // available, away or offline
+	OpenCount int64
+}
+
+// TeamsView is Settings → Teams.
+type TeamsView struct {
+	Teams       []TeamRow
+	Agents      []AgentRow
+	RoutingForm Form
+	AutoAssign  bool
+	AIReady     bool
+}
+
+templ TeamsPage(v TeamsView) {
+	@AppLayout("Teams", NavSettings) {
+		@PageHeader("Settings", "These apply to everyone at your company.")
+		@SettingsTabs("teams")
+		<div class="grid max-w-3xl grid-cols-1 gap-6">
+			<section class="card space-y-4 p-6" aria-labelledby="teams-heading">
+				<div class="flex flex-wrap items-start justify-between gap-4">
+					<div class="max-w-xl">
+						<h2 id="teams-heading" class="text-label font-emphasis">Teams</h2>
+						<p class="mt-1 text-body-sm text-stone-gray">
+							When a customer needs a person, the AI assistant reads the conversation and sends it to the team whose description fits.
+							If none fits, it waits in the general queue, which anyone can pick up.
+						</p>
+						if !v.AIReady {
+							<p class="mt-2 text-body-sm">
+								Connect Gemini under <a href="/settings/ai" class="link">AI assistant</a> to route by topic. Until then, everything goes to the general queue.
+							</p>
+						}
+					</div>
+					<a href="/settings/teams/new" class="btn btn-primary">Add a team</a>
+				</div>
+				if len(v.Teams) == 0 {
+					<p class="rounded-lg border border-dashed border-soft-mist px-4 py-6 text-center text-body-sm text-stone-gray">
+						No teams yet. For example: Sales (prices, buying, stock), Billing (payments, refunds), Technical support (setup, faults).
+					</p>
+				} else {
+					<ul class="divide-y divide-soft-mist border-y border-soft-mist" role="list">
+						for _, t := range v.Teams {
+							<li class="py-4">
+								<div class="flex flex-wrap items-baseline justify-between gap-2">
+									<a href={ templ.SafeURL("/settings/teams/" + t.ID) } class="font-emphasis hover:underline">{ t.Name }</a>
+									<span class="text-caption text-stone-gray tabular-nums">{ memberCount(len(t.Members)) }</span>
+								</div>
+								<p class="mt-1 text-body-sm text-stone-gray">{ t.Description }</p>
+								if len(t.Members) > 0 {
+									<p class="mt-1 text-body-sm">{ joinNames(t.Members) }</p>
+								} else {
+									<p class="mt-1 text-body-sm text-stone-gray">No members: anyone can be given its conversations.</p>
+								}
+							</li>
+						}
+					</ul>
+				}
+			</section>
+			<section class="card space-y-5 p-6" aria-labelledby="routing-heading">
+				<h2 id="routing-heading" class="text-label font-emphasis">Automatic assignment</h2>
+				<form method="post" action="/settings/routing" class="space-y-5" novalidate>
+					@FormError(v.RoutingForm)
+					<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-soft-mist p-3 text-body-sm has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40">
+						<input type="checkbox" name="auto_assign" value="1" class="mt-0.5 h-4 w-4 shrink-0 accent-midnight-wine" checked?={ v.AutoAssign }/>
+						<span>
+							<span class="font-emphasis">Give waiting conversations to agents automatically</span><br/>
+							<span class="text-stone-gray">To the team member with the fewest open conversations who is available and has MinoChat open. Otherwise agents pick from the queue themselves.</span>
+						</span>
+					</label>
+					<div>
+						<label class="label" for="max_chats">Most open conversations per agent</label>
+						<input class="input w-28" type="number" id="max_chats" name="max_chats" min="1" max="50" value={ v.RoutingForm.Value("max_chats") } aria-describedby="max_chats-hint" aria-invalid={ v.RoutingForm.Invalid("max_chats") }/>
+						if v.RoutingForm.Err("max_chats") != "" {
+							<p class="error" id="max_chats-hint">{ v.RoutingForm.Err("max_chats") }</p>
+						} else {
+							<p class="hint" id="max_chats-hint">Agents with this many get no more automatically, until they close one.</p>
+						}
+					</div>
+					<button type="submit" class="btn btn-primary">Save</button>
+				</form>
+			</section>
+			<section class="card p-0" aria-labelledby="agents-heading">
+				<div class="p-6 pb-3">
+					<h2 id="agents-heading" class="text-label font-emphasis">Who's taking conversations</h2>
+					<p class="mt-1 text-body-sm text-stone-gray">Available means they set themselves available and have MinoChat open now.</p>
+				</div>
+				<table class="table-stack w-full text-left text-body-sm">
+					<thead class="border-y border-soft-mist text-stone-gray">
+						<tr>
+							<th scope="col" class="px-6 py-3 font-emphasis">Name</th>
+							<th scope="col" class="px-6 py-3 font-emphasis">Status</th>
+							<th scope="col" class="px-6 py-3 font-emphasis">Open conversations</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-soft-mist">
+						for _, a := range v.Agents {
+							<tr>
+								<td class="px-6 py-3"><span class="font-emphasis">{ a.Name }</span> <span class="text-stone-gray">· { a.Role }</span></td>
+								<td class="px-6 py-3">@agentState(a.State)</td>
+								<td class="px-6 py-3 tabular-nums" data-label="Open conversations">{ i64toa(a.OpenCount) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</section>
+		</div>
+	}
+}
+
+templ agentState(state string) {
+	switch state {
+		case "available":
+			<span class="status status-ok">Available</span>
+		case "away":
+			<span class="status status-neutral">Away</span>
+		default:
+			<span class="text-stone-gray">Offline</span>
+	}
+}
+
+func memberCount(n int) string {
+	if n == 1 {
+		return "1 member"
+	}
+	return itoa(n) + " members"
+}
+
+func joinNames(names []string) string {
+	out := ""
+	for i, n := range names {
+		if i > 0 {
+			out += ", "
+		}
+		out += n
+	}
+	return out
+}
+
+// TeamFormView is the add/edit team form.
+type TeamFormView struct {
+	ID      string // empty for a new team
+	Form    Form
+	People  []Option
+	Members map[string]bool
+}
+
+templ TeamFormPage(v TeamFormView) {
+	@AppLayout("Team", NavSettings) {
+		@BackLink("/settings/teams", "Teams")
+		if v.ID == "" {
+			@PageHeader("Add a team", "")
+		} else {
+			@PageHeader(v.Form.Value("name"), "")
+		}
+		<form method="post" action={ templ.SafeURL(teamAction(v.ID)) } class="card max-w-3xl space-y-5 p-6" novalidate>
+			@FormError(v.Form)
+			@Field(v.Form, FieldOpts{Name: "name", Label: "Name", Required: true, MaxLength: 60, Autocomplete: "off", Autofocus: v.ID == "", Hint: "Like Sales, Billing or Technical support."})
+			<div>
+				<label class="label" for="description">What customers ask this team about</label>
+				<textarea id="description" name="description" rows="3" maxlength="500" class="input h-auto py-2" aria-describedby="description-hint" aria-invalid={ v.Form.Invalid("description") }>{ v.Form.Value("description") }</textarea>
+				if v.Form.Err("description") != "" {
+					<p class="error" id="description-hint">{ v.Form.Err("description") }</p>
+				} else {
+					<p class="hint" id="description-hint">The AI assistant reads this to choose the team, so list the topics: "Payments, invoices, refunds, failed card payments".</p>
+				}
+			</div>
+			<fieldset>
+				<legend class="label">Members</legend>
+				<p class="hint mb-3 mt-0">They get this team's conversations. Someone can be in several teams.</p>
+				<div class="grid gap-2 sm:grid-cols-2">
+					for _, p := range v.People {
+						<label class="flex h-11 cursor-pointer items-center gap-3 rounded-lg border border-soft-mist bg-paper-white px-3 text-body-sm has-[:checked]:border-royal-violet has-[:checked]:bg-lilac-mist/40">
+							<input type="checkbox" name="members" value={ p.Value } class="h-4 w-4 accent-midnight-wine" checked?={ v.Members[p.Value] }/>
+							{ p.Label }
+						</label>
+					}
+				</div>
+			</fieldset>
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<button type="submit" class="btn btn-primary">
+					if v.ID == "" {
+						Add team
+					} else {
+						Save changes
+					}
+				</button>
+			</div>
+		</form>
+		if v.ID != "" {
+			<form method="post" action={ templ.SafeURL("/settings/teams/" + v.ID + "/delete") } class="mt-6 max-w-3xl" hx-confirm={ "Delete the " + v.Form.Value("name") + " team? Its conversations move to the general queue." }>
+				<button type="submit" class="btn btn-ghost border border-soft-mist text-danger">Delete team</button>
+			</form>
+		}
+	}
+}
+
+func teamAction(id string) string {
+	if id == "" {
+		return "/settings/teams"
+	}
+	return "/settings/teams/" + id
+}

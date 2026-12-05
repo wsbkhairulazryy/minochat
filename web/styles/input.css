@@ -268,6 +268,37 @@
   }
 }
 
+/* The message composer: Reply or Note mode, chosen with radio buttons. */
+@layer components {
+  .composer-mode {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-lg);
+    font-size: var(--text-body-sm);
+    color: var(--color-stone-gray);
+    cursor: pointer;
+  }
+  .composer-mode:hover { color: var(--color-ink-charcoal); }
+  .composer-mode:has(:checked) {
+    background-color: var(--color-lilac-mist);
+    color: var(--color-ink-charcoal);
+    font-weight: var(--font-weight-emphasis);
+  }
+  .composer-mode:has(:focus-visible) {
+    outline: 2px solid var(--color-royal-violet);
+    outline-offset: 2px;
+  }
+  .composer-note-label { display: none; }
+  .composer:has([value="note"]:checked) .composer-note-label { display: inline; }
+  .composer:has([value="note"]:checked) .composer-reply-label { display: none; }
+  .composer:has([value="note"]:checked) textarea {
+    border-style: dashed;
+    border-color: var(--color-royal-violet);
+  }
+}
+
 /* Loading indicators (htmx adds .htmx-request while a request runs). */
 @layer components {
   .htmx-indicator {
@@ -278,4 +309,8 @@
   .htmx-request.htmx-indicator {
     opacity: 1;
   }
+  /* Swap a button's label while its request runs. */
+  .htmx-request-show { display: none; }
+  .htmx-request .htmx-request-show, .htmx-request.htmx-request-show { display: inline; }
+  .htmx-request .htmx-request-hide { display: none; }
 }

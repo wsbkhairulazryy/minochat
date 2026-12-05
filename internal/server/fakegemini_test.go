@@ -58,9 +58,42 @@ func fakeEmbedding(text string) []float32 {
 }
 
 type fakeGemini struct {
-	srv   *httptest.Server
-	down  atomic.Bool  // answer 503 to everything
-	calls atomic.Int32 // generateContent calls
+	srv        *httptest.Server
+	down       atomic.Bool  // answer 503 to everything
+	calls      atomic.Int32 // generateContent calls that answer customers
+	otherCalls atomic.Int32 // routing, summaries and drafts
+}
+
+var (
+	teamLineRe = regexp.MustCompile(`(?m)^(\d+)\. ([^:]+): (.+)$`)
+	customerRe = regexp.MustCompile(`(?m)^Customer: (.+)$`)
+)
+
+// fakeRoute picks the first team whose description shares a word (4+
+// letters) with what the customer wrote.
+func fakeRoute(sys, convo string) map[string]any {
+	var said []string
+	for _, m := range customerRe.FindAllStringSubmatch(convo, -1) {
+		said = append(said, strings.ToLower(m[1]))
+	}
+	text := strings.Join(said, " ")
+	team := 0
+	for _, m := range teamLineRe.FindAllStringSubmatch(sys, -1) {
+		for _, w := range wordRe.FindAllString(strings.ToLower(m[3]), -1) {
+			if len(w) >= 4 && strings.Contains(text, w) {
+				team = int(m[1][0] - '0')
+				break
+			}
+		}
+		if team != 0 {
+			break
+		}
+	}
+	summary := ""
+	if len(said) > 0 {
+		summary = "The customer says: " + said[len(said)-1]
+	}
+	return map[string]any{"team": team, "summary": summary}
 }
 
 var personRe = regexp.MustCompile(`(?i)person|manusia|orang`)
@@ -90,7 +123,6 @@ func newFakeGemini(t *testing.T) *fakeGemini {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"embeddings": out})
 		case strings.HasSuffix(r.URL.Path, ":generateContent"):
-			f.calls.Add(1)
 			var req struct {
 				SystemInstruction struct {
 					Parts []struct{ Text string } `json:"parts"`
@@ -105,6 +137,42 @@ func newFakeGemini(t *testing.T) *fakeGemini {
 			if len(req.SystemInstruction.Parts) > 0 {
 				sys = req.SystemInstruction.Parts[0].Text
 			}
+			reply := func(v any) {
+				text, ok := v.(string)
+				if !ok {
+					b, _ := json.Marshal(v)
+					text = string(b)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"candidates": []any{map[string]any{"content": map[string]any{"parts": []any{map[string]any{"text": text}}}}},
+				})
+			}
+			switch {
+			case strings.HasPrefix(sys, "You sort customer conversations"):
+				f.otherCalls.Add(1)
+				reply(fakeRoute(sys, last))
+				return
+			case strings.HasPrefix(sys, "Summarise this customer conversation"):
+				f.otherCalls.Add(1)
+				first := customerRe.FindStringSubmatch(last)
+				if first == nil {
+					reply("Nothing yet.")
+				} else {
+					reply("The customer asked: " + first[1])
+				}
+				return
+			case strings.HasPrefix(sys, "You draft replies"):
+				f.otherCalls.Add(1)
+				src := regexp.MustCompile(`(?s)\[1\] ([^\n]+)\n(.*?)(\n\n|$)`).FindStringSubmatch(sys)
+				if src == nil {
+					reply(map[string]any{"draft": "Let me check that and get back to you.", "sources": []int{}})
+				} else {
+					lines := strings.Split(strings.TrimSpace(src[2]), "\n")
+					reply(map[string]any{"draft": "Draft: " + strings.TrimPrefix(lines[len(lines)-1], "A: "), "sources": []int{1}})
+				}
+				return
+			}
+			f.calls.Add(1)
 			answer := map[string]any{"answer": "", "handoff": false, "reason": "none", "sources": []int{}}
 			src := regexp.MustCompile(`(?s)\[1\] ([^\n]+)\n(.*?)(\n\n\[2\]|\n\n$|$)`).FindStringSubmatch(sys)
 			switch {

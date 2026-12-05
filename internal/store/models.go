@@ -399,6 +399,48 @@ func (ns NullPasswordTokenPurpose) Value() (driver.Value, error) {
 	return string(ns.PasswordTokenPurpose), nil
 }
 
+type UserAvailability string
+
+const (
+	UserAvailabilityAvailable UserAvailability = "available"
+	UserAvailabilityAway      UserAvailability = "away"
+)
+
+func (e *UserAvailability) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = UserAvailability(s)
+	case string:
+		*e = UserAvailability(s)
+	default:
+		return fmt.Errorf("unsupported scan type for UserAvailability: %T", src)
+	}
+	return nil
+}
+
+type NullUserAvailability struct {
+	UserAvailability UserAvailability `json:"user_availability"`
+	Valid            bool             `json:"valid"` // Valid is true if UserAvailability is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullUserAvailability) Scan(value interface{}) error {
+	if value == nil {
+		ns.UserAvailability, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.UserAvailability.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullUserAvailability) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.UserAvailability), nil
+}
+
 type UserRole string
 
 const (
@@ -535,6 +577,10 @@ type Conversation struct {
 	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
 	BotActive            bool               `json:"bot_active"`
 	HandoffReason        string             `json:"handoff_reason"`
+	TeamID               *uuid.UUID         `json:"team_id"`
+	RoutedAt             *time.Time         `json:"routed_at"`
+	Summary              string             `json:"summary"`
+	SummaryAt            *time.Time         `json:"summary_at"`
 }
 
 type Integration struct {
@@ -612,6 +658,8 @@ type Organization struct {
 	AiWhatsapp           bool      `json:"ai_whatsapp"`
 	AiName               string    `json:"ai_name"`
 	AiInstructions       string    `json:"ai_instructions"`
+	AutoAssign           bool      `json:"auto_assign"`
+	MaxChatsPerAgent     int32     `json:"max_chats_per_agent"`
 }
 
 type PasswordToken struct {
@@ -631,27 +679,54 @@ type RecoveryCode struct {
 	UsedAt   *time.Time `json:"used_at"`
 }
 
+type SavedReply struct {
+	ID             uuid.UUID  `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	Shortcut       string     `json:"shortcut"`
+	Body           string     `json:"body"`
+	CreatedBy      *uuid.UUID `json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
 type Session struct {
 	Token  string    `json:"token"`
 	Data   []byte    `json:"data"`
 	Expiry time.Time `json:"expiry"`
 }
 
+type Team struct {
+	ID             uuid.UUID `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+	Name           string    `json:"name"`
+	Description    string    `json:"description"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type TeamMember struct {
+	TeamID uuid.UUID `json:"team_id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
 type User struct {
-	ID             uuid.UUID  `json:"id"`
-	OrganizationID uuid.UUID  `json:"organization_id"`
-	Email          string     `json:"email"`
-	Name           string     `json:"name"`
-	PasswordHash   *string    `json:"password_hash"`
-	Role           UserRole   `json:"role"`
-	Status         UserStatus `json:"status"`
-	LastLoginAt    *time.Time `json:"last_login_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	AuthVersion    int32      `json:"auth_version"`
-	TotpSecretEnc  []byte     `json:"totp_secret_enc"`
-	TotpEnabledAt  *time.Time `json:"totp_enabled_at"`
-	TotpLastStep   int64      `json:"totp_last_step"`
+	ID             uuid.UUID        `json:"id"`
+	OrganizationID uuid.UUID        `json:"organization_id"`
+	Email          string           `json:"email"`
+	Name           string           `json:"name"`
+	PasswordHash   *string          `json:"password_hash"`
+	Role           UserRole         `json:"role"`
+	Status         UserStatus       `json:"status"`
+	LastLoginAt    *time.Time       `json:"last_login_at"`
+	CreatedAt      time.Time        `json:"created_at"`
+	UpdatedAt      time.Time        `json:"updated_at"`
+	AuthVersion    int32            `json:"auth_version"`
+	TotpSecretEnc  []byte           `json:"totp_secret_enc"`
+	TotpEnabledAt  *time.Time       `json:"totp_enabled_at"`
+	TotpLastStep   int64            `json:"totp_last_step"`
+	Availability   UserAvailability `json:"availability"`
+	LastActiveAt   *time.Time       `json:"last_active_at"`
+	LastAssignedAt *time.Time       `json:"last_assigned_at"`
 }
 
 type UserSession struct {

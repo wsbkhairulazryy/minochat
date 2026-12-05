@@ -21,11 +21,23 @@ import (
 
 var inboxViews = map[string]bool{"unassigned": true, "mine": true, "bot": true, "all": true, "closed": true}
 
+// validView accepts the fixed views and team views ("team:<id>", "team:none").
+func validView(v string) bool {
+	if inboxViews[v] || v == "team:none" {
+		return true
+	}
+	if id, ok := strings.CutPrefix(v, "team:"); ok {
+		_, err := uuid.Parse(id)
+		return err == nil
+	}
+	return false
+}
+
 func inboxView(r *http.Request) string {
-	if v := r.URL.Query().Get("view"); inboxViews[v] {
+	if v := r.URL.Query().Get("view"); validView(v) {
 		return v
 	}
-	if v := r.PostFormValue("view"); inboxViews[v] {
+	if v := r.PostFormValue("view"); validView(v) {
 		return v
 	}
 	return "unassigned"
@@ -82,6 +94,13 @@ func (s *Server) inboxView(r *http.Request, view string, selected *uuid.UUID) (t
 		return v, err
 	}
 	v.Counts = templates.InboxCounts{Unassigned: counts.Unassigned, Mine: counts.Mine, Bot: counts.Bot, AllOpen: counts.AllOpen}
+	teams, err := s.Queries.ListTeams(ctx, u.OrganizationID)
+	if err != nil {
+		return v, err
+	}
+	for _, t := range teams {
+		v.Teams = append(v.Teams, templates.Option{Value: t.ID.String(), Label: t.Name})
+	}
 	list, err := s.Conversations.List(ctx, u, view)
 	if err != nil {
 		return v, err
@@ -91,7 +110,7 @@ func (s *Server) inboxView(r *http.Request, view string, selected *uuid.UUID) (t
 			ID: c.ID.String(), Name: conversation.DisplayName(c.ContactName, c.ContactID),
 			Preview: c.LastMessagePreview, When: shortTime(r, c.LastMessageAt),
 			Assignee: c.AssigneeName, Channel: channelLabel(c.Channel),
-			Selected: selected != nil && *selected == c.ID,
+			Selected: selected != nil && *selected == c.ID, Team: c.TeamName,
 		}
 		if c.WaitingSince != nil && c.Status == store.ConversationStatusOpen {
 			row.Waiting, row.WaitingFor = true, waitedFor(*c.WaitingSince)
@@ -186,6 +205,26 @@ func (s *Server) conversationView(r *http.Request, id uuid.UUID) (templates.Conv
 		BotName:         firstNonEmpty(currentOrg(ctx).AiName, "Assistant"),
 		IsMine:          c.AssigneeID != nil && *c.AssigneeID == u.ID,
 		ContactForm:     templates.Form{Values: map[string]string{"name": c.ContactName, "email": c.ContactEmail}},
+		TeamName:        c.TeamName,
+		Summary:         c.Summary,
+		ContactName:     c.ContactName,
+		CanHandBack:     s.Conversations.CanHandBack(ctx, currentOrg(ctx), c),
+	}
+	if c.TeamID != nil {
+		v.TeamID = c.TeamID.String()
+	}
+	if c.SummaryAt != nil {
+		v.SummaryAt = ", " + shortTime(r, *c.SummaryAt)
+	}
+	if _, err := s.Knowledge.Client(ctx, u.OrganizationID); err == nil {
+		v.AIReady = true
+	}
+	teams, err := s.Queries.ListTeams(ctx, u.OrganizationID)
+	if err != nil {
+		return v, err
+	}
+	for _, t := range teams {
+		v.Teams = append(v.Teams, templates.Option{Value: t.ID.String(), Label: t.Name})
 	}
 	if c.AssigneeID != nil {
 		v.AssigneeID = c.AssigneeID.String()
@@ -332,7 +371,12 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.Conversations.Reply(ctx, currentUser(ctx), id, r.PostFormValue("body"))
+	var err error
+	if r.PostFormValue("mode") == "note" {
+		err = s.Conversations.AddNote(ctx, currentUser(ctx), id, r.PostFormValue("body"))
+	} else {
+		err = s.Conversations.Reply(ctx, currentUser(ctx), id, r.PostFormValue("body"))
+	}
 	var fe *auth.FieldError
 	switch {
 	case errors.As(err, &fe):
@@ -364,6 +408,26 @@ func (s *Server) handleAssign(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	_ = r.ParseForm()
+	if _, ok := r.PostForm["team"]; ok {
+		var teamID *uuid.UUID
+		if t, err := uuid.Parse(r.PostFormValue("team")); err == nil {
+			teamID = &t
+		}
+		if err := s.Conversations.SetTeam(ctx, u, id, teamID); err != nil && !errors.Is(err, conversation.ErrForbidden) {
+			s.serverError(w, r, err)
+			return
+		}
+	}
+	if _, ok := r.PostForm["assignee"]; !ok {
+		s.redirect(w, r, inboxURL(r, id))
+		return
+	}
+	c, err := s.Conversations.Get(ctx, u, id)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	var assignee *uuid.UUID
 	switch v := r.PostFormValue("assignee"); v {
 	case "":
@@ -378,7 +442,11 @@ func (s *Server) handleAssign(w http.ResponseWriter, r *http.Request) {
 		}
 		assignee = &a
 	}
-	err := s.Conversations.Assign(ctx, u, id, assignee)
+	if sameAssignee(c.AssigneeID, assignee) {
+		s.redirect(w, r, inboxURL(r, id))
+		return
+	}
+	err = s.Conversations.Assign(ctx, u, id, assignee)
 	switch {
 	case errors.Is(err, conversation.ErrForbidden):
 		s.flash(ctx, "You can take unassigned conversations or let go of your own. A supervisor can reassign others.")
@@ -630,4 +698,11 @@ func (s *Server) handleTakeOver(w http.ResponseWriter, r *http.Request) {
 	}
 	s.flash(ctx, "You've taken over. The assistant won't reply in this conversation any more.")
 	s.redirect(w, r, inboxURL(r, id))
+}
+
+func sameAssignee(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

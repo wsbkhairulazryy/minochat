@@ -105,8 +105,9 @@ templ BackLink(href, label string) {
 templ SettingsTabs(current string) {
 	<nav class="-mt-2 mb-8 flex max-w-3xl overflow-x-auto border-b border-soft-mist sm:gap-1" aria-label="Settings">
 		@settingsTab(current, "company", "/settings", "Company", "")
-		@settingsTab(current, "widget", "/settings/website-chat", "Website chat", "")
+		@settingsTab(current, "widget", "/settings/website-chat", "Website chat", "Chat")
 		@settingsTab(current, "ai", "/settings/ai", "AI assistant", "AI")
+		@settingsTab(current, "teams", "/settings/teams", "Teams", "")
 		@settingsTab(current, "integrations", "/settings/integrations", "Integrations", "")
 	</nav>
 }

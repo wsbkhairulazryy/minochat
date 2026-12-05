@@ -6,15 +6,19 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 type Querier interface {
+	AddTeamMember(ctx context.Context, arg AddTeamMemberParams) error
 	// Succeeds only if the step is newer than the last one used.
 	AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPStepParams) (int64, error)
+	ClearTeamMembers(ctx context.Context, teamID uuid.UUID) error
 	CloseConversation(ctx context.Context, id uuid.UUID) error
 	CountActiveAdmins(ctx context.Context, organizationID uuid.UUID) (int64, error)
+	CountContactMessages(ctx context.Context, conversationID uuid.UUID) (int64, error)
 	CountInbox(ctx context.Context, arg CountInboxParams) (CountInboxRow, error)
 	CountKBDocuments(ctx context.Context, organizationID uuid.UUID) (CountKBDocumentsRow, error)
 	CountUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -32,6 +36,8 @@ type Querier interface {
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
 	CreatePasswordToken(ctx context.Context, arg CreatePasswordTokenParams) (PasswordToken, error)
 	CreateRecoveryCode(ctx context.Context, arg CreateRecoveryCodeParams) error
+	CreateSavedReply(ctx context.Context, arg CreateSavedReplyParams) (SavedReply, error)
+	CreateTeam(ctx context.Context, arg CreateTeamParams) (Team, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error)
 	DeleteKBChunks(ctx context.Context, documentID uuid.UUID) error
@@ -39,6 +45,8 @@ type Querier interface {
 	// Keeps 30 days of history for the record, then removes rows.
 	DeleteOldUserSessions(ctx context.Context) (int64, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
+	DeleteSavedReply(ctx context.Context, arg DeleteSavedReplyParams) (int64, error)
+	DeleteTeam(ctx context.Context, arg DeleteTeamParams) (int64, error)
 	DisableUserTOTP(ctx context.Context, id uuid.UUID) error
 	EnableUserTOTP(ctx context.Context, arg EnableUserTOTPParams) error
 	// ---- contacts ---------------------------------------------------------------
@@ -58,31 +66,56 @@ type Querier interface {
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
+	GetSavedReply(ctx context.Context, arg GetSavedReplyParams) (SavedReply, error)
 	// The user behind a live session, with their organization's settings.
 	GetSessionUser(ctx context.Context, id uuid.UUID) (GetSessionUserRow, error)
+	GetTeam(ctx context.Context, arg GetTeamParams) (Team, error)
 	GetUsablePasswordToken(ctx context.Context, tokenHash []byte) (PasswordToken, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserInOrganization(ctx context.Context, arg GetUserInOrganizationParams) (User, error)
+	// The assistant answers again; the conversation leaves the agent's queue.
+	HandBackToBot(ctx context.Context, id uuid.UUID) error
 	LatestContactMessageID(ctx context.Context, conversationID uuid.UUID) (int64, error)
+	// Everyone active, with how many open conversations they have.
+	ListAgentLoad(ctx context.Context, organizationID uuid.UUID) ([]ListAgentLoadRow, error)
 	// Newest first. Pass before_id = 0 for the first page.
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
+	ListAutoAssignOrganizations(ctx context.Context) ([]uuid.UUID, error)
 	ListContactConversations(ctx context.Context, contactID uuid.UUID) ([]Conversation, error)
 	// Newest activity first; search matches name or email.
 	ListContacts(ctx context.Context, arg ListContactsParams) ([]ListContactsRow, error)
 	// view is 'unassigned', 'mine', 'bot' or 'all'. Customers waiting longest come first.
 	// Unassigned leaves out conversations the AI assistant is still answering.
+	// team is '' (every team), 'none' (the general queue) or a team's id.
 	ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error)
 	ListIntegrations(ctx context.Context, organizationID uuid.UUID) ([]Integration, error)
 	ListKBDocuments(ctx context.Context, organizationID uuid.UUID) ([]ListKBDocumentsRow, error)
 	ListLiveUserSessions(ctx context.Context, userID uuid.UUID) ([]UserSession, error)
 	// The newest 200 messages, oldest first.
 	ListMessages(ctx context.Context, conversationID uuid.UUID) ([]ListMessagesRow, error)
+	// ---- saved replies -----------------------------------------------------------
+	ListSavedReplies(ctx context.Context, arg ListSavedRepliesParams) ([]SavedReply, error)
+	// Everyone in every team of the organization.
+	ListTeamMemberships(ctx context.Context, organizationID uuid.UUID) ([]ListTeamMembershipsRow, error)
+	// ---- teams ------------------------------------------------------------------
+	ListTeams(ctx context.Context, organizationID uuid.UUID) ([]ListTeamsRow, error)
+	ListUserTeamIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	ListUsersByOrganization(ctx context.Context, organizationID uuid.UUID) ([]User, error)
+	// Customers waiting for a person who has nobody yet, longest wait first,
+	// once the assistant has chosen their queue. Locked, so two workers don't
+	// hand out the same conversation.
+	ListWaitingForAgent(ctx context.Context, organizationID uuid.UUID) ([]ListWaitingForAgentRow, error)
 	MarkAllKBDocumentsProcessing(ctx context.Context, organizationID uuid.UUID) ([]uuid.UUID, error)
+	// ---- routing -----------------------------------------------------------------
+	MarkConversationRouted(ctx context.Context, id uuid.UUID) error
 	MarkMessageFailed(ctx context.Context, arg MarkMessageFailedParams) error
 	MarkMessagePending(ctx context.Context, id int64) error
 	MarkMessageSent(ctx context.Context, arg MarkMessageSentParams) error
+	// The available, online agent with the fewest open conversations, below the
+	// limit. For a team's conversation only its members count (if it has any);
+	// ties go to whoever has waited longest for a new one.
+	PickAgent(ctx context.Context, arg PickAgentParams) (PickAgentRow, error)
 	// An agent's reply ends the wait and assigns the conversation to them if nobody has it.
 	RecordAgentMessage(ctx context.Context, arg RecordAgentMessageParams) error
 	// Automatic replies don't replace the customer's words as the preview.
@@ -104,13 +137,21 @@ type Querier interface {
 	SetBotActive(ctx context.Context, arg SetBotActiveParams) error
 	SetContactPhone(ctx context.Context, arg SetContactPhoneParams) error
 	SetConversationAssignee(ctx context.Context, arg SetConversationAssigneeParams) error
+	SetConversationSummary(ctx context.Context, arg SetConversationSummaryParams) error
+	SetConversationTeam(ctx context.Context, arg SetConversationTeamParams) error
 	SetIntegrationStatus(ctx context.Context, arg SetIntegrationStatusParams) error
 	SetKBDocumentStatus(ctx context.Context, arg SetKBDocumentStatusParams) error
 	SetMessageMedia(ctx context.Context, arg SetMessageMediaParams) error
+	// ---- availability -------------------------------------------------------------
+	SetUserAvailability(ctx context.Context, arg SetUserAvailabilityParams) error
 	// Also ends every existing session for the user.
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	SetUserStatus(ctx context.Context, arg SetUserStatusParams) error
 	TouchContact(ctx context.Context, id uuid.UUID) error
+	// Called while MinoChat is open in the person's browser. Returns when they
+	// were last active before this, to notice them coming online.
+	TouchUserActive(ctx context.Context, id uuid.UUID) (*time.Time, error)
+	TouchUserAssigned(ctx context.Context, id uuid.UUID) error
 	TouchUserLogin(ctx context.Context, id uuid.UUID) error
 	// Updates "last active" at most every 5 minutes, to keep writes low.
 	TouchUserSession(ctx context.Context, arg TouchUserSessionParams) error
@@ -120,6 +161,9 @@ type Querier interface {
 	UpdateDeliveryByExternalID(ctx context.Context, arg UpdateDeliveryByExternalIDParams) (uuid.UUID, error)
 	UpdateIntegration(ctx context.Context, arg UpdateIntegrationParams) (Integration, error)
 	UpdateOrganizationSettings(ctx context.Context, arg UpdateOrganizationSettingsParams) (Organization, error)
+	UpdateRoutingSettings(ctx context.Context, arg UpdateRoutingSettingsParams) (Organization, error)
+	UpdateSavedReply(ctx context.Context, arg UpdateSavedReplyParams) (SavedReply, error)
+	UpdateTeam(ctx context.Context, arg UpdateTeamParams) (Team, error)
 	UpdateUserName(ctx context.Context, arg UpdateUserNameParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	// ---- widget settings --------------------------------------------------------

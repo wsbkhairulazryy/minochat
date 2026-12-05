@@ -196,6 +196,35 @@ customer message (bot mode) ──► River "bot_reply" (1.5 s later; only the l
 - **Playground** (Knowledge → Try a question): the same pipeline without a
   conversation, showing every match and its score.
 
+## Human handoff (Phase 5)
+
+```
+customer needs a person (handover, or a message with the assistant off)
+   ──► River "route_conversation" (1.5 s later; only the latest message)
+   ──► Gemini reads the conversation + team descriptions ──► {team, summary}
+   ──► conversations.team_id / routed_at / summary + note "Sent to the X team. …"
+   ──► assign_waiting: oldest waiting first ──► least busy available, online
+       team member under the limit ──► note "Assigned to X automatically."
+```
+
+- **Queues:** `teams` and `team_members`. A conversation's `team_id` is its
+  queue; NULL is the general queue. Only routed conversations
+  (`routed_at`) are handed out, so the team is chosen first.
+- **Who is free:** `users.availability` (available/away, the account menu)
+  and `users.last_active_at`, refreshed by the agent's live-update stream
+  every 25 s; online means seen in the last 90 s. Coming online, going
+  available, closing a conversation, moving a team or changing the settings
+  hands out waiting conversations, and a one-minute periodic job is the
+  safety net. A per-company advisory lock keeps counts right when several
+  workers assign at once.
+- **Agent tools:** internal notes (Reply/Note switch in the composer),
+  saved replies (`saved_replies`, `/shortcut` in the composer), moving a
+  conversation to another team, handing it back to the assistant,
+  "Suggest a reply" (knowledge-base draft in the agent's box) and
+  "Summarise" (kept in `conversations.summary`, shown beside the thread).
+- **Inbox:** rows show the team; the Teams menu lists one team's queue
+  (`?view=team:<id>`, or `team:none` for the general queue).
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -209,8 +238,8 @@ customer message (bot mode) ──► River "bot_reply" (1.5 s later; only the l
 | 1. Auth and users | Login and logout, sessions, password reset, roles (admin, supervisor, agent), permissions, 2FA (TOTP), login rate limit, audit log, user management | Done |
 | 2. Conversation core | Contacts, conversations, messages; web chat widget; agent inbox with live updates | Done |
 | 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | Done (with simulator; real Meta number pending) |
-| 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | **Done** (Gemini free tier, fictional knowledge) |
-| 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | |
+| 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | Done (Gemini free tier, fictional knowledge) |
+| 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | **Done** (routing by topic with Gemini) |
 | 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | |
 | 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | |
 | 8. Go-live | Backups, monitoring, data-protection (PDPA) tooling, load test, deploy pipeline | |

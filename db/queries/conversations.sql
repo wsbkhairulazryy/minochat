@@ -61,24 +61,32 @@ SELECT c.*,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
        coalesce(ct.phone, '')::text AS contact_phone,
-       coalesce(u.name, '')::text   AS assignee_name
+       coalesce(u.name, '')::text   AS assignee_name,
+       coalesce(t.name, '')::text   AS team_name
 FROM conversations c
 JOIN contacts ct ON ct.id = c.contact_id
 LEFT JOIN users u ON u.id = c.assignee_id
+LEFT JOIN teams t ON t.id = c.team_id
 WHERE c.id = $1 AND c.organization_id = $2;
 
 -- name: ListConversations :many
 -- view is 'unassigned', 'mine', 'bot' or 'all'. Customers waiting longest come first.
 -- Unassigned leaves out conversations the AI assistant is still answering.
+-- team is '' (every team), 'none' (the general queue) or a team's id.
 SELECT c.*,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
-       coalesce(u.name, '')::text   AS assignee_name
+       coalesce(u.name, '')::text   AS assignee_name,
+       coalesce(t.name, '')::text   AS team_name
 FROM conversations c
 JOIN contacts ct ON ct.id = c.contact_id
 LEFT JOIN users u ON u.id = c.assignee_id
+LEFT JOIN teams t ON t.id = c.team_id
 WHERE c.organization_id = sqlc.arg(organization_id)
   AND c.status = sqlc.arg(status)
+  AND (sqlc.arg(team)::text = ''
+       OR (sqlc.arg(team)::text = 'none' AND c.team_id IS NULL)
+       OR c.team_id::text = sqlc.arg(team)::text)
   AND (sqlc.arg(view)::text = 'all'
        OR (sqlc.arg(view)::text = 'unassigned' AND c.assignee_id IS NULL AND NOT c.bot_active)
        OR (sqlc.arg(view)::text = 'bot' AND c.bot_active)

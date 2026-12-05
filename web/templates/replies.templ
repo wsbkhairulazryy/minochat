@@ -1,0 +1,104 @@
+package templates
+
+// SavedReplyRow is one saved reply in the list.
+type SavedReplyRow struct {
+	ID       string
+	Shortcut string
+	Body     string
+}
+
+// SavedRepliesView is the saved replies page.
+type SavedRepliesView struct {
+	Rows      []SavedReplyRow
+	Search    string
+	CanManage bool
+}
+
+templ SavedRepliesPage(v SavedRepliesView) {
+	@AppLayout("Saved replies", NavReplies) {
+		@PageHeader("Saved replies", "Answers you send often. Type / in a conversation to use one; {name} becomes the customer's first name, {agent} yours and {company} the company's.") {
+			if v.CanManage {
+				<a href="/replies/new" class="btn btn-primary">Add a saved reply</a>
+			}
+		}
+		<form method="get" action="/replies" class="mb-6 flex w-full max-w-md gap-2" role="search">
+			<label for="q" class="sr-only">Search saved replies</label>
+			<input id="q" name="q" type="search" value={ v.Search } placeholder="Search by shortcut or words" class="input min-w-0 flex-1"/>
+			<button type="submit" class="btn btn-secondary">Search</button>
+		</form>
+		if len(v.Rows) == 0 {
+			<div class="card max-w-3xl p-8 text-stone-gray">
+				if v.Search != "" {
+					No saved replies match "{ v.Search }".
+				} else if v.CanManage {
+					No saved replies yet. Add the answers your team types most, like opening hours or how to track an order.
+				} else {
+					No saved replies yet. Ask a supervisor to add the answers your team types most.
+				}
+			</div>
+		} else {
+			<ul class="card max-w-3xl divide-y divide-soft-mist p-0" role="list">
+				for _, r := range v.Rows {
+					<li class="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
+						<div class="min-w-0 flex-1">
+							<p class="font-mono text-body-sm text-royal-violet">/{ r.Shortcut }</p>
+							<p class="mt-1 whitespace-pre-line break-words text-body-sm">{ r.Body }</p>
+						</div>
+						if v.CanManage {
+							<a href={ templ.SafeURL("/replies/" + r.ID) } class="btn btn-ghost h-9 border border-soft-mist">Edit</a>
+						}
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// SavedReplyFormView is the add/edit form.
+type SavedReplyFormView struct {
+	ID   string
+	Form Form
+}
+
+templ SavedReplyFormPage(v SavedReplyFormView) {
+	@AppLayout("Saved reply", NavReplies) {
+		@BackLink("/replies", "Saved replies")
+		if v.ID == "" {
+			@PageHeader("Add a saved reply", "")
+		} else {
+			@PageHeader("/"+v.Form.Value("shortcut"), "")
+		}
+		<form method="post" action={ templ.SafeURL(replyAction(v.ID)) } class="card max-w-3xl space-y-5 p-6" novalidate>
+			@FormError(v.Form)
+			@Field(v.Form, FieldOpts{Name: "shortcut", Label: "Shortcut", Required: true, MaxLength: 31, Autocomplete: "off", Autofocus: v.ID == "", Hint: "What agents type after /. Lowercase letters, numbers and hyphens, like hours or refund-policy."})
+			<div>
+				<label class="label" for="body">Reply</label>
+				<textarea id="body" name="body" rows="6" maxlength="4000" class="input h-auto py-2" aria-describedby="body-hint" aria-invalid={ v.Form.Invalid("body") }>{ v.Form.Value("body") }</textarea>
+				if v.Form.Err("body") != "" {
+					<p class="error" id="body-hint">{ v.Form.Err("body") }</p>
+				} else {
+					<p class="hint" id="body-hint">You can use {"{name}"}, {"{agent}"} and {"{company}"}. Agents can still edit it before sending.</p>
+				}
+			</div>
+			<button type="submit" class="btn btn-primary">
+				if v.ID == "" {
+					Add saved reply
+				} else {
+					Save changes
+				}
+			</button>
+		</form>
+		if v.ID != "" {
+			<form method="post" action={ templ.SafeURL("/replies/" + v.ID + "/delete") } class="mt-6 max-w-3xl" hx-confirm="Delete this saved reply?">
+				<button type="submit" class="btn btn-ghost border border-soft-mist text-danger">Delete</button>
+			</form>
+		}
+	}
+}
+
+func replyAction(id string) string {
+	if id == "" {
+		return "/replies"
+	}
+	return "/replies/" + id
+}

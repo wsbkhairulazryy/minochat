@@ -24,6 +24,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
+	"github.com/wsbkhairulazryy/minochat/internal/team"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 	"github.com/wsbkhairulazryy/minochat/web"
 	"github.com/wsbkhairulazryy/minochat/web/templates"
@@ -67,6 +68,7 @@ type Deps struct {
 	Files         storage.Store
 	Knowledge     *knowledge.Service
 	Assistant     *assistant.Service
+	Teams         *team.Service
 	Hub           realtime.Hub
 	Limiter       ratelimit.Limiter
 	// BaseURL is this app's public address, used in the widget embed code.
@@ -168,6 +170,21 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/inbox/{id}/close", s.handleCloseConversation(true))
 			r.Post("/inbox/{id}/reopen", s.handleCloseConversation(false))
 			r.Post("/inbox/{id}/takeover", s.handleTakeOver)
+			r.Post("/inbox/{id}/handback", s.handleHandBack)
+			r.Post("/inbox/{id}/suggest", s.handleSuggest)
+			r.Post("/inbox/{id}/summary", s.handleSummary)
+			r.Get("/inbox/{id}/replies", s.handleRepliesPicker)
+			r.Post("/account/availability", s.handleAvailability)
+
+			r.Get("/replies", s.handleSavedReplies)
+			r.Group(func(r chi.Router) {
+				r.Use(s.require(auth.PermRepliesManage))
+				r.Get("/replies/new", s.handleSavedReplyNew)
+				r.Post("/replies", s.handleSavedReplySave)
+				r.Get("/replies/{id}", s.handleSavedReplyEdit)
+				r.Post("/replies/{id}", s.handleSavedReplySave)
+				r.Post("/replies/{id}/delete", s.handleSavedReplyDelete)
+			})
 			r.Get("/inbox/{id}/composer", s.handleComposer)
 			r.Get("/inbox/{id}/composer/templates", s.handleComposer)
 			r.Get("/inbox/{id}/template-fields", s.handleTemplateFields)
@@ -220,6 +237,13 @@ func (s *Server) Routes() http.Handler {
 			r.Group(func(r chi.Router) {
 				r.Use(s.require(auth.PermSettingsManage))
 				r.Get("/settings/ai", s.handleAISettings)
+				r.Get("/settings/teams", s.handleTeams)
+				r.Get("/settings/teams/new", s.handleTeamNew)
+				r.Post("/settings/teams", s.handleTeamSave)
+				r.Get("/settings/teams/{id}", s.handleTeamEdit)
+				r.Post("/settings/teams/{id}", s.handleTeamSave)
+				r.Post("/settings/teams/{id}/delete", s.handleTeamDelete)
+				r.Post("/settings/routing", s.handleRoutingSave)
 				r.Post("/settings/ai/gemini", s.handleGeminiSave)
 				r.Post("/settings/ai/bot", s.handleAIBotSave)
 				r.Get("/settings/integrations", s.handleIntegrations)

@@ -42,6 +42,7 @@ import (
 	"github.com/wsbkhairulazryy/minochat/internal/platform/storage"
 	"github.com/wsbkhairulazryy/minochat/internal/realtime"
 	"github.com/wsbkhairulazryy/minochat/internal/store"
+	"github.com/wsbkhairulazryy/minochat/internal/team"
 	"github.com/wsbkhairulazryy/minochat/internal/user"
 )
 
@@ -217,6 +218,7 @@ func newEnv(t *testing.T) *env {
 		Files:         files,
 		Knowledge:     kb,
 		Assistant:     bot,
+		Teams:         team.NewService(pool),
 		Hub:           hub,
 		Limiter:       ratelimit.NewMemory(),
 		BaseURL:       ts.URL,

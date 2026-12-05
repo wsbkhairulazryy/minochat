@@ -114,7 +114,7 @@ func (q *Queries) CreateContactIdentity(ctx context.Context, arg CreateContactId
 const createConversation = `-- name: CreateConversation :one
 INSERT INTO conversations (organization_id, contact_id, channel, integration_id)
 VALUES ($1, $2, $3, $4)
-RETURNING id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason
+RETURNING id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at
 `
 
 type CreateConversationParams struct {
@@ -150,6 +150,10 @@ func (q *Queries) CreateConversation(ctx context.Context, arg CreateConversation
 		&i.LastContactMessageAt,
 		&i.BotActive,
 		&i.HandoffReason,
+		&i.TeamID,
+		&i.RoutedAt,
+		&i.Summary,
+		&i.SummaryAt,
 	)
 	return i, err
 }
@@ -303,14 +307,16 @@ func (q *Queries) GetContactIdentity(ctx context.Context, arg GetContactIdentity
 }
 
 const getConversation = `-- name: GetConversation :one
-SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason,
+SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason, c.team_id, c.routed_at, c.summary, c.summary_at,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
        coalesce(ct.phone, '')::text AS contact_phone,
-       coalesce(u.name, '')::text   AS assignee_name
+       coalesce(u.name, '')::text   AS assignee_name,
+       coalesce(t.name, '')::text   AS team_name
 FROM conversations c
 JOIN contacts ct ON ct.id = c.contact_id
 LEFT JOIN users u ON u.id = c.assignee_id
+LEFT JOIN teams t ON t.id = c.team_id
 WHERE c.id = $1 AND c.organization_id = $2
 `
 
@@ -337,10 +343,15 @@ type GetConversationRow struct {
 	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
 	BotActive            bool               `json:"bot_active"`
 	HandoffReason        string             `json:"handoff_reason"`
+	TeamID               *uuid.UUID         `json:"team_id"`
+	RoutedAt             *time.Time         `json:"routed_at"`
+	Summary              string             `json:"summary"`
+	SummaryAt            *time.Time         `json:"summary_at"`
 	ContactName          string             `json:"contact_name"`
 	ContactEmail         string             `json:"contact_email"`
 	ContactPhone         string             `json:"contact_phone"`
 	AssigneeName         string             `json:"assignee_name"`
+	TeamName             string             `json:"team_name"`
 }
 
 func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams) (GetConversationRow, error) {
@@ -364,17 +375,22 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 		&i.LastContactMessageAt,
 		&i.BotActive,
 		&i.HandoffReason,
+		&i.TeamID,
+		&i.RoutedAt,
+		&i.Summary,
+		&i.SummaryAt,
 		&i.ContactName,
 		&i.ContactEmail,
 		&i.ContactPhone,
 		&i.AssigneeName,
+		&i.TeamName,
 	)
 	return i, err
 }
 
 const getLatestConversationForContact = `-- name: GetLatestConversationForContact :one
 
-SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason FROM conversations
+SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at FROM conversations
 WHERE contact_id = $1 AND channel = $2
 ORDER BY created_at DESC
 LIMIT 1
@@ -407,6 +423,10 @@ func (q *Queries) GetLatestConversationForContact(ctx context.Context, arg GetLa
 		&i.LastContactMessageAt,
 		&i.BotActive,
 		&i.HandoffReason,
+		&i.TeamID,
+		&i.RoutedAt,
+		&i.Summary,
+		&i.SummaryAt,
 	)
 	return i, err
 }
@@ -460,7 +480,7 @@ func (q *Queries) LatestContactMessageID(ctx context.Context, conversationID uui
 }
 
 const listContactConversations = `-- name: ListContactConversations :many
-SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason FROM conversations
+SELECT id, organization_id, contact_id, channel, status, assignee_id, waiting_since, last_message_at, last_message_preview, last_auto_reply_at, closed_at, created_at, updated_at, integration_id, last_contact_message_at, bot_active, handoff_reason, team_id, routed_at, summary, summary_at FROM conversations
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT 50
@@ -493,6 +513,10 @@ func (q *Queries) ListContactConversations(ctx context.Context, contactID uuid.U
 			&i.LastContactMessageAt,
 			&i.BotActive,
 			&i.HandoffReason,
+			&i.TeamID,
+			&i.RoutedAt,
+			&i.Summary,
+			&i.SummaryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -565,19 +589,24 @@ func (q *Queries) ListContacts(ctx context.Context, arg ListContactsParams) ([]L
 }
 
 const listConversations = `-- name: ListConversations :many
-SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason,
+SELECT c.id, c.organization_id, c.contact_id, c.channel, c.status, c.assignee_id, c.waiting_since, c.last_message_at, c.last_message_preview, c.last_auto_reply_at, c.closed_at, c.created_at, c.updated_at, c.integration_id, c.last_contact_message_at, c.bot_active, c.handoff_reason, c.team_id, c.routed_at, c.summary, c.summary_at,
        ct.name                   AS contact_name,
        coalesce(ct.email, '')::text AS contact_email,
-       coalesce(u.name, '')::text   AS assignee_name
+       coalesce(u.name, '')::text   AS assignee_name,
+       coalesce(t.name, '')::text   AS team_name
 FROM conversations c
 JOIN contacts ct ON ct.id = c.contact_id
 LEFT JOIN users u ON u.id = c.assignee_id
+LEFT JOIN teams t ON t.id = c.team_id
 WHERE c.organization_id = $1
   AND c.status = $2
-  AND ($3::text = 'all'
-       OR ($3::text = 'unassigned' AND c.assignee_id IS NULL AND NOT c.bot_active)
-       OR ($3::text = 'bot' AND c.bot_active)
-       OR ($3::text = 'mine' AND c.assignee_id = $4::uuid))
+  AND ($3::text = ''
+       OR ($3::text = 'none' AND c.team_id IS NULL)
+       OR c.team_id::text = $3::text)
+  AND ($4::text = 'all'
+       OR ($4::text = 'unassigned' AND c.assignee_id IS NULL AND NOT c.bot_active)
+       OR ($4::text = 'bot' AND c.bot_active)
+       OR ($4::text = 'mine' AND c.assignee_id = $5::uuid))
 ORDER BY (c.waiting_since IS NULL), c.waiting_since, c.last_message_at DESC
 LIMIT 200
 `
@@ -585,6 +614,7 @@ LIMIT 200
 type ListConversationsParams struct {
 	OrganizationID uuid.UUID          `json:"organization_id"`
 	Status         ConversationStatus `json:"status"`
+	Team           string             `json:"team"`
 	View           string             `json:"view"`
 	UserID         uuid.UUID          `json:"user_id"`
 }
@@ -607,17 +637,24 @@ type ListConversationsRow struct {
 	LastContactMessageAt *time.Time         `json:"last_contact_message_at"`
 	BotActive            bool               `json:"bot_active"`
 	HandoffReason        string             `json:"handoff_reason"`
+	TeamID               *uuid.UUID         `json:"team_id"`
+	RoutedAt             *time.Time         `json:"routed_at"`
+	Summary              string             `json:"summary"`
+	SummaryAt            *time.Time         `json:"summary_at"`
 	ContactName          string             `json:"contact_name"`
 	ContactEmail         string             `json:"contact_email"`
 	AssigneeName         string             `json:"assignee_name"`
+	TeamName             string             `json:"team_name"`
 }
 
 // view is 'unassigned', 'mine', 'bot' or 'all'. Customers waiting longest come first.
 // Unassigned leaves out conversations the AI assistant is still answering.
+// team is ” (every team), 'none' (the general queue) or a team's id.
 func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error) {
 	rows, err := q.db.Query(ctx, listConversations,
 		arg.OrganizationID,
 		arg.Status,
+		arg.Team,
 		arg.View,
 		arg.UserID,
 	)
@@ -646,9 +683,14 @@ func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsPa
 			&i.LastContactMessageAt,
 			&i.BotActive,
 			&i.HandoffReason,
+			&i.TeamID,
+			&i.RoutedAt,
+			&i.Summary,
+			&i.SummaryAt,
 			&i.ContactName,
 			&i.ContactEmail,
 			&i.AssigneeName,
+			&i.TeamName,
 		); err != nil {
 			return nil, err
 		}
@@ -999,7 +1041,7 @@ const updateWidgetSettings = `-- name: UpdateWidgetSettings :one
 
 UPDATE organizations SET widget_welcome = $2, widget_allowed_origins = $3
 WHERE id = $1
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent
 `
 
 type UpdateWidgetSettingsParams struct {
@@ -1028,6 +1070,8 @@ func (q *Queries) UpdateWidgetSettings(ctx context.Context, arg UpdateWidgetSett
 		&i.AiWhatsapp,
 		&i.AiName,
 		&i.AiInstructions,
+		&i.AutoAssign,
+		&i.MaxChatsPerAgent,
 	)
 	return i, err
 }

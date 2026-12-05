@@ -22,6 +22,7 @@ type ConvRow struct {
 	Selected   bool
 	Bot        bool   // the AI assistant is answering
 	HandedOver string // why the assistant handed over, while waiting
+	Team       string
 }
 
 // MessageView is one message in a thread.
@@ -46,6 +47,9 @@ type MessageView struct {
 	Internal bool   // a note for agents only
 	Sources  string // "Based on: Shipping, returns and warranty"
 }
+
+// IsAgentNote is a note an agent wrote (other notes are automatic).
+func (m MessageView) IsAgentNote() bool { return m.Internal && m.Sender == "agent" }
 
 // Option is one choice in a select.
 type Option struct {
@@ -94,6 +98,16 @@ type ConversationView struct {
 	// The AI assistant is answering.
 	BotActive bool
 	BotName   string
+	// Phase 5: queues and AI help for agents.
+	TeamID      string
+	TeamName    string
+	Teams       []Option
+	CanHandBack bool // the assistant could take the conversation back
+	AIReady     bool // Gemini is connected: suggest replies and summaries
+	Summary     string
+	SummaryAt   string
+	// The contact's real name ("" for an anonymous visitor), for saved replies.
+	ContactName string
 }
 
 // TemplateOption is an approved WhatsApp template.
@@ -110,6 +124,20 @@ type InboxView struct {
 	Counts   InboxCounts
 	List     []ConvRow
 	Selected *ConversationView
+	Teams    []Option // for the team filter
+}
+
+// teamViewLabel names the current team view, or "" if it isn't one.
+func teamViewLabel(v InboxView) string {
+	if v.View == "team:none" {
+		return "General queue"
+	}
+	for _, t := range v.Teams {
+		if v.View == "team:"+t.Value {
+			return t.Label
+		}
+	}
+	return ""
 }
 
 func inboxURL(view, id string) string {
@@ -177,6 +205,9 @@ templ ConversationList(v InboxView) {
 		}
 		@viewTab(v, "all", "All open", v.Counts.AllOpen)
 		@viewTab(v, "closed", "Closed", -1)
+		if len(v.Teams) > 0 {
+			@teamMenu(v)
+		}
 	</nav>
 	<ul class="min-h-0 flex-1 overflow-y-auto" role="list">
 		for _, c := range v.List {
@@ -198,6 +229,9 @@ templ ConversationList(v InboxView) {
 							<span class="badge">AI answering</span>
 						} else if c.Waiting {
 							<span class={ "status", templ.KV("status-down", c.LongWait), templ.KV("status-neutral", !c.LongWait) }>Waiting { c.WaitingFor }</span>
+						}
+						if c.Team != "" {
+							<span class="rounded border border-soft-mist bg-paper-white px-1.5">{ c.Team }</span>
 						}
 						if c.HandedOver != "" {
 							<span>Handed over: { c.HandedOver }</span>
@@ -227,6 +261,41 @@ func emptyListText(view string) string {
 		return "The AI assistant isn't answering anyone right now."
 	}
 	return "No open conversations."
+}
+
+// teamMenu filters the list to one team's queue.
+templ teamMenu(v InboxView) {
+	<details class="group relative">
+		<summary
+			class={ "flex h-9 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-body-sm [&::-webkit-details-marker]:hidden",
+				templ.KV("bg-lilac-mist font-emphasis", teamViewLabel(v) != ""), templ.KV("hover:bg-ink-charcoal/5", teamViewLabel(v) == "") }
+		>
+			if l := teamViewLabel(v); l != "" {
+				{ l }
+			} else {
+				Teams
+			}
+			<svg class="h-4 w-4 transition-transform group-open:rotate-180" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+				<path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>
+			</svg>
+		</summary>
+		<div class="absolute left-0 z-10 mt-1 w-56 rounded-2xl border border-soft-mist bg-paper-white p-2">
+			for _, t := range v.Teams {
+				@teamMenuLink(v, "team:"+t.Value, t.Label)
+			}
+			@teamMenuLink(v, "team:none", "General queue")
+		</div>
+	</details>
+}
+
+templ teamMenuLink(v InboxView, view, label string) {
+	<a
+		href={ templ.SafeURL(inboxURL(view, "")) }
+		class={ "flex h-10 items-center rounded-lg px-3 text-body-sm hover:bg-warm-parchment", templ.KV("font-emphasis", v.View == view) }
+		if v.View == view {
+			aria-current="page"
+		}
+	>{ label }</a>
 }
 
 templ viewTab(v InboxView, view, label string, count int64) {
@@ -280,76 +349,112 @@ templ conversationPane(view string, c ConversationView) {
 	</section>
 }
 
-// ConversationHeader is the contact name, assignment and close/reopen.
+// ConversationHeader is the contact name, the queue and assignment, and
+// close/reopen.
 templ ConversationHeader(view string, c ConversationView) {
-	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-soft-mist px-4 py-3 sm:px-6">
-		<div class="min-w-0">
-			<a href={ templ.SafeURL(inboxURL(view, "")) } class="link back-link text-body-sm lg:hidden">← Inbox</a>
-			<h1 class="truncate text-label font-emphasis">{ c.Name }</h1>
-			<p class="text-body-sm text-stone-gray">
-				{ c.Channel }
-				if c.Phone != "" {
-					· <span class="tabular-nums">{ c.Phone }</span>
-				}
-				· Started { c.Started }
-				if c.Closed {
-					· <span class="font-emphasis">Closed</span>
-				}
-			</p>
-			if c.WhatsApp && !c.Closed {
-				<p class="mt-0.5 text-caption">
-					if c.WindowOpen {
-						<span class="text-stone-gray">Reply window: { c.WindowLeft } left</span>
-					} else {
-						<span class="font-emphasis text-danger">Reply window closed: send a template</span>
+	<div class="space-y-3 border-b border-soft-mist px-4 py-3 sm:px-6">
+		<div class="flex flex-wrap items-start justify-between gap-3">
+			<div class="min-w-0">
+				<a href={ templ.SafeURL(inboxURL(view, "")) } class="link back-link text-body-sm lg:hidden">← Inbox</a>
+				<h1 class="truncate text-label font-emphasis">{ c.Name }</h1>
+				<p class="text-body-sm text-stone-gray">
+					{ c.Channel }
+					if c.Phone != "" {
+						· <span class="tabular-nums">{ c.Phone }</span>
+					}
+					· Started { c.Started }
+					if c.Closed {
+						· <span class="font-emphasis">Closed</span>
 					}
 				</p>
-			}
-		</div>
-		<div class="flex flex-wrap items-center gap-2">
-			if c.BotActive && !c.Closed {
-				<span class="badge">{ c.BotName } (AI) is answering</span>
-				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/takeover") }>
-					<input type="hidden" name="view" value={ view }/>
-					<button type="submit" class="btn btn-secondary h-9">Take over</button>
-				</form>
-			} else if c.CanAssignOthers {
-				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") } class="flex items-center gap-2">
-					<input type="hidden" name="view" value={ view }/>
-					<label for="assignee" class="sr-only">Assigned to</label>
-					<select id="assignee" name="assignee" class="input h-9 w-40 text-body-sm sm:w-48">
-						<option value="" selected?={ c.AssigneeID == "" }>Unassigned</option>
-						for _, o := range c.Assignees {
-							<option value={ o.Value } selected?={ o.Value == c.AssigneeID }>{ o.Label }</option>
+				if c.WhatsApp && !c.Closed {
+					<p class="mt-0.5 text-caption">
+						if c.WindowOpen {
+							<span class="text-stone-gray">Reply window: { c.WindowLeft } left</span>
+						} else {
+							<span class="font-emphasis text-danger">Reply window closed: send a template</span>
 						}
-					</select>
-					<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Assign</button>
+					</p>
+				}
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				if c.BotActive && !c.Closed {
+					<span class="badge">{ c.BotName } (AI) is answering</span>
+					<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/takeover") }>
+						<input type="hidden" name="view" value={ view }/>
+						<button type="submit" class="btn btn-secondary h-9">Take over</button>
+					</form>
+				} else if c.CanHandBack {
+					<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/handback") } hx-confirm={ c.BotName + " (AI) will answer the customer's next message. The conversation leaves your queue." }>
+						<input type="hidden" name="view" value={ view }/>
+						<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Hand back to { c.BotName }</button>
+					</form>
+				}
+				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + closeAction(c.Closed)) }>
+					<input type="hidden" name="view" value={ view }/>
+					if c.Closed {
+						<button type="submit" class="btn btn-secondary h-9">Reopen</button>
+					} else {
+						<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Close</button>
+					}
 				</form>
-			} else if c.AssigneeID == "" {
+			</div>
+		</div>
+		if !c.BotActive && !c.Closed {
+			@routingBar(view, c)
+		}
+	</div>
+}
+
+// routingBar shows and changes the team and who has the conversation.
+templ routingBar(view string, c ConversationView) {
+	<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-body-sm">
+		if len(c.Teams) > 0 || c.CanAssignOthers {
+			<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") } class="flex flex-wrap items-center gap-2">
+				<input type="hidden" name="view" value={ view }/>
+				if len(c.Teams) > 0 {
+					<span class="inline-flex items-center gap-2">
+						<label for="team" class="text-stone-gray">Team</label>
+						<select id="team" name="team" class="input h-9 w-auto max-w-[11rem] text-body-sm">
+							<option value="" selected?={ c.TeamID == "" }>General queue</option>
+							for _, t := range c.Teams {
+								<option value={ t.Value } selected?={ t.Value == c.TeamID }>{ t.Label }</option>
+							}
+						</select>
+					</span>
+				}
+				if c.CanAssignOthers {
+					<span class="inline-flex items-center gap-2">
+						<label for="assignee" class="text-stone-gray">Assigned to</label>
+						<select id="assignee" name="assignee" class="input h-9 w-auto max-w-[11rem] text-body-sm">
+							<option value="" selected?={ c.AssigneeID == "" }>Nobody</option>
+							for _, o := range c.Assignees {
+								<option value={ o.Value } selected?={ o.Value == c.AssigneeID }>{ o.Label }</option>
+							}
+						</select>
+					</span>
+				}
+				<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Save</button>
+			</form>
+		}
+		if !c.CanAssignOthers {
+			if c.AssigneeID == "" {
 				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") }>
 					<input type="hidden" name="view" value={ view }/>
 					<input type="hidden" name="assignee" value="me"/>
 					<button type="submit" class="btn btn-secondary h-9">Assign to me</button>
 				</form>
 			} else if c.IsMine {
-				<span class="text-body-sm text-stone-gray">Assigned to you</span>
+				<span class="text-stone-gray">Assigned to you</span>
 				<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/assign") }>
 					<input type="hidden" name="view" value={ view }/>
 					<input type="hidden" name="assignee" value=""/>
 					<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Unassign</button>
 				</form>
 			} else {
-				<span class="text-body-sm text-stone-gray">Assigned to { c.AssigneeName }</span>
+				<span class="text-stone-gray">Assigned to { c.AssigneeName }</span>
 			}
-			<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + closeAction(c.Closed)) }>
-				<input type="hidden" name="view" value={ view }/>
-				if c.Closed {
-					<button type="submit" class="btn btn-secondary h-9">Reopen</button>
-				} else {
-					<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Close</button>
-				}
-			</form>
-		</div>
+		}
 	</div>
 }
 
@@ -364,7 +469,15 @@ func closeAction(closed bool) string {
 templ Thread(msgs []MessageView, forCustomer bool) {
 	<ol class="mx-auto flex max-w-3xl flex-col gap-3">
 		for _, m := range msgs {
-			if m.Internal {
+			if m.IsAgentNote() {
+				<li class="ml-auto max-w-[80%]">
+					<div class="whitespace-pre-line break-words rounded-2xl rounded-br-md border border-dashed border-royal-violet/60 bg-paper-white px-4 py-2.5">
+						<span class="mb-1 block text-caption font-emphasis text-stone-gray">Note for your team · the customer can't see this</span>
+						{ m.Body }
+					</div>
+					<p class="mt-1 text-right text-caption text-stone-gray">{ m.Author } · { m.Time }</p>
+				</li>
+			} else if m.Internal {
 				<li class="mx-auto max-w-[90%] rounded-lg border border-dashed border-royal-violet/50 px-3 py-2 text-center text-body-sm text-stone-gray">
 					<p><span class="font-emphasis text-ink-charcoal">Note for agents:</span> { m.Body }</p>
 					<p class="mt-0.5 text-caption">{ m.Time }</p>
@@ -582,32 +695,52 @@ templ textComposer(c ConversationView) {
 		</div>
 	} else {
 		<form
-			class="border-t border-soft-mist bg-paper-white px-4 py-3 sm:px-6"
+			class="composer border-t border-soft-mist bg-paper-white px-4 py-3 sm:px-6"
 			hx-post={ "/inbox/" + c.ID + "/messages" }
 			hx-target="find [data-form-error]"
 			hx-swap="innerHTML"
 			data-reset-on-success
 		>
-			<label for="reply" class="sr-only">Reply to { c.Name }</label>
+			<fieldset class="mb-2 flex gap-1">
+				<legend class="sr-only">Write</legend>
+				<label class="composer-mode">
+					<input type="radio" name="mode" value="reply" class="sr-only" checked/>
+					Reply
+				</label>
+				<label class="composer-mode">
+					<input type="radio" name="mode" value="note" class="sr-only"/>
+					Note for your team
+				</label>
+			</fieldset>
+			<label for="reply" class="sr-only">Message to { c.Name }</label>
 			<div class="flex items-end gap-3">
-				<textarea
-					id="reply"
-					name="body"
-					rows="2"
-					required
-					maxlength="4000"
-					class="input h-auto min-h-[3rem] flex-1 resize-y py-2"
-					placeholder={ "Reply to " + c.Name + "…" }
-					data-enter-submits
-				></textarea>
-				<button type="submit" class="btn btn-primary">Send</button>
+				@ReplyBox(c, "")
+				<button type="submit" class="btn btn-primary">
+					<span class="composer-reply-label">Send</span>
+					<span class="composer-note-label">Add note</span>
+				</button>
 			</div>
-			<p class="hint mt-1.5" data-form-error role="alert"></p>
-			<div class="flex flex-wrap items-center justify-between gap-x-4 text-caption text-stone-gray">
+			<p class="hint mt-1.5 empty:hidden" data-form-error role="alert"></p>
+			<p id="suggest-note" class="hint mt-1.5 empty:hidden" aria-live="polite"></p>
+			<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+				@savedRepliesPicker(c)
+				if c.AIReady {
+					<button
+						type="button"
+						class="btn btn-ghost h-9 border border-soft-mist"
+						hx-post={ "/inbox/" + c.ID + "/suggest" }
+						hx-target="#reply"
+						hx-swap="outerHTML"
+						hx-disabled-elt="this"
+						hx-indicator="#suggest-busy"
+					>Suggest a reply</button>
+					<span id="suggest-busy" class="htmx-indicator text-caption text-stone-gray" aria-hidden="true">Writing a draft…</span>
+				}
+				<span class="flex-1"></span>
 				if c.BotActive {
-					<p>Sending a reply takes over from { c.BotName }.</p>
+					<p class="text-caption text-stone-gray">Sending a reply takes over from { c.BotName }.</p>
 				} else {
-					<p class="hidden sm:block">Enter to send · Shift+Enter for a new line</p>
+					<p class="hidden text-caption text-stone-gray sm:block">Enter to send · Shift+Enter for a new line · / for saved replies</p>
 				}
 				if c.WhatsApp {
 					@templateLink(c)
@@ -615,6 +748,89 @@ templ textComposer(c ConversationView) {
 			</div>
 		</form>
 	}
+}
+
+// ReplyBox is the message box; a suggested reply comes back as a new one.
+templ ReplyBox(c ConversationView, value string) {
+	<textarea
+		id="reply"
+		name="body"
+		rows="2"
+		required
+		maxlength="4000"
+		class="input h-auto min-h-[3rem] flex-1 resize-y py-2"
+		placeholder={ "Reply to " + c.Name + "…" }
+		data-note-placeholder="Write a note for your team. The customer won't see it."
+		data-enter-submits
+		data-replies-url={ "/inbox/" + c.ID + "/replies" }
+	>{ value }</textarea>
+}
+
+// savedRepliesPicker lists saved replies; choosing one puts it in the box.
+// Typing / at the start of the box opens it too (app.js).
+templ savedRepliesPicker(c ConversationView) {
+	<details class="relative" data-replies-picker>
+		<summary class="btn btn-ghost h-9 list-none border border-soft-mist [&::-webkit-details-marker]:hidden">Saved replies</summary>
+		<div class="absolute bottom-full left-0 z-20 mb-2 w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-soft-mist bg-paper-white p-3">
+			<label for="replies-search" class="sr-only">Search saved replies</label>
+			<input
+				id="replies-search"
+				type="search"
+				name="q"
+				class="input h-9 text-body-sm"
+				placeholder="Search by shortcut or words"
+				autocomplete="off"
+				hx-get={ "/inbox/" + c.ID + "/replies" }
+				hx-trigger="input changed delay:150ms, toggle once from:closest details"
+				hx-target="next [data-replies-list]"
+				hx-swap="innerHTML"
+			/>
+			<div class="mt-2 max-h-72 overflow-y-auto" data-replies-list>
+				<p class="px-2 py-3 text-body-sm text-stone-gray">Loading…</p>
+			</div>
+		</div>
+	</details>
+}
+
+// SavedReplyOptions is the list inside the picker.
+templ SavedReplyOptions(list []SavedReplyOption, canManage bool, searched bool) {
+	if len(list) == 0 {
+		<p class="px-2 py-3 text-body-sm text-stone-gray">
+			if searched {
+				No saved replies match.
+			} else {
+				No saved replies yet.
+			}
+			if canManage {
+				<a href="/replies/new" class="link">Add one</a>
+			}
+		</p>
+	} else {
+		<ul role="list">
+			for _, r := range list {
+				<li>
+					<button type="button" class="block w-full rounded-lg px-2 py-2 text-left hover:bg-warm-parchment focus-visible:bg-warm-parchment" data-insert={ r.Text }>
+						<span class="font-mono text-caption text-royal-violet">/{ r.Shortcut }</span>
+						<span class="mt-0.5 line-clamp-2 block text-body-sm">{ r.Text }</span>
+					</button>
+				</li>
+			}
+		</ul>
+	}
+	<p class="mt-2 border-t border-soft-mist px-2 pt-2 text-caption">
+		<a href="/replies" class="link">Manage saved replies</a>
+	</p>
+}
+
+// SavedReplyOption is a saved reply filled in for this conversation.
+type SavedReplyOption struct {
+	Shortcut string
+	Text     string
+}
+
+// SuggestNote explains a suggested reply (sent out of band with it).
+templ SuggestNote(text string, isError bool) {
+	<p id="suggest-note" hx-swap-oob="true" class={ "mt-1.5 empty:hidden", templ.KV("hint", !isError), templ.KV("error", isError) } aria-live="polite">{ text }</p>
 }
 
 templ templateLink(c ConversationView) {
@@ -629,6 +845,9 @@ templ templateLink(c ConversationView) {
 
 templ contactPanel(c ConversationView) {
 	<aside class="hidden min-h-0 overflow-y-auto border-l border-soft-mist bg-warm-parchment p-5 xl:block" aria-label="Contact">
+		if c.AIReady || c.Summary != "" {
+			@SummaryBox(c, "")
+		}
 		<h2 class="font-emphasis">Contact</h2>
 		<form method="post" action={ templ.SafeURL("/contacts/" + c.ContactID) } class="mt-4 space-y-4" novalidate>
 			<input type="hidden" name="back" value={ "/inbox/" + c.ID }/>
@@ -660,4 +879,49 @@ templ contactPanel(c ConversationView) {
 		</ul>
 		<p class="mt-6 text-body-sm"><a href={ templ.SafeURL("/contacts/" + c.ContactID) } class="link">Open contact page</a></p>
 	</aside>
+}
+
+// SummaryBox is the AI summary of the conversation, for whoever picks it up.
+templ SummaryBox(c ConversationView, errMsg string) {
+	<section id="summary" class="mb-8" aria-labelledby="summary-heading">
+		<div class="flex items-center justify-between gap-2">
+			<h2 id="summary-heading" class="font-emphasis">Summary</h2>
+			if c.AIReady {
+				<button
+					type="button"
+					class="btn btn-ghost h-9 border border-soft-mist"
+					hx-post={ "/inbox/" + c.ID + "/summary" }
+					hx-target="#summary"
+					hx-swap="outerHTML"
+					hx-disabled-elt="this"
+				>
+					<span class="htmx-request-hide">
+						if c.Summary == "" {
+							Summarise
+						} else {
+							Update
+						}
+					</span>
+					<span class="htmx-request-show">Summarising…</span>
+				</button>
+			}
+		</div>
+		if errMsg != "" {
+			<p class="error mt-2" role="alert">{ errMsg }</p>
+		}
+		if c.Summary != "" {
+			<div class="mt-2 rounded-lg border border-soft-mist bg-paper-white px-3 py-2">
+				<p class="whitespace-pre-line text-body-sm">{ c.Summary }</p>
+				<p class="mt-1 text-caption text-stone-gray">By { c.BotName } (AI){ c.SummaryAt }. Check before relying on it.</p>
+			</div>
+		} else if errMsg == "" {
+			<p class="mt-1 text-body-sm text-stone-gray">A short AI summary of what the customer needs.</p>
+		}
+	</section>
+}
+
+// SuggestResult is a message box holding the draft, plus the note above it.
+templ SuggestResult(c ConversationView, draft, note string) {
+	@ReplyBox(c, draft)
+	@SuggestNote(note, false)
 }
