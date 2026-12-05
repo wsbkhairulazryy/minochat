@@ -24,6 +24,9 @@
      form errors), always next to a word or icon, never as decoration. */
   --color-success: #2f6b4f;
   --color-danger: #a3312b;
+  /* Chart series (reports only), checked for colour-blind separation. */
+  --color-chart-1: #9a3f52;        /* website chat */
+  --color-chart-2: #0d9488;        /* WhatsApp */
 
   /* Type */
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -297,6 +300,13 @@
     border-style: dashed;
     border-color: var(--color-royal-violet);
   }
+}
+
+/* Charts: hovered or focused marks lift a little. */
+@layer components {
+  .chart-mark { cursor: default; outline: none; }
+  .chart-mark:hover .chart-fill, .chart-mark:focus-visible .chart-fill { opacity: 0.8; }
+  .chart-mark:focus-visible .chart-hit { stroke: var(--color-royal-violet); stroke-width: 2px; }
 }
 
 /* Loading indicators (htmx adds .htmx-request while a request runs). */

@@ -594,7 +594,7 @@ func (q *Queries) TouchUserAssigned(ctx context.Context, id uuid.UUID) error {
 const updateRoutingSettings = `-- name: UpdateRoutingSettings :one
 UPDATE organizations SET auto_assign = $2, max_chats_per_agent = $3
 WHERE id = $1
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled
 `
 
 type UpdateRoutingSettingsParams struct {
@@ -625,6 +625,7 @@ func (q *Queries) UpdateRoutingSettings(ctx context.Context, arg UpdateRoutingSe
 		&i.AutoAssign,
 		&i.MaxChatsPerAgent,
 		&i.TicketSeq,
+		&i.CsatEnabled,
 	)
 	return i, err
 }

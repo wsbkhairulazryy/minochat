@@ -84,6 +84,18 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
   Available for chats, grey when Away. The account menu switches it, with
   the word next to it.
 
+## Charts (reports)
+
+- Drawn as server-side SVG; no chart library and no inline script.
+- Two series only so far: `chart-1` `#9a3f52` (website chat) and `chart-2`
+  `#0d9488` (WhatsApp), checked with the colour-blind validator. A single
+  series uses `chart-1`. Don't use the brand violet or status colours for data.
+- Columns at most ~24px wide with 4px rounded ends at the top, square at the
+  baseline, and a 2px gap between stacked segments. Hairline, solid gridlines.
+- A legend for two or more series; each mark has a `<title>` and an
+  `aria-label`; a "Show as a table" view or the values beside the bars.
+- Phones get their own narrower layout so axis text stays readable.
+
 ## Rules
 
 - Left-align headings and paragraphs; don't centre text longer than two lines.

@@ -184,6 +184,8 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/tickets/{number}", s.handleTicket)
 			r.Post("/tickets/{number}", s.handleTicketUpdate)
 			r.Post("/tickets/{number}/comments", s.handleTicketComment)
+			r.With(s.require(auth.PermReportsView)).Get("/reports", s.handleReports)
+			r.With(s.require(auth.PermReportsView)).Get("/reports/export", s.handleReportExport)
 			r.Get("/notifications", s.handleNotifications)
 			r.Get("/notifications/badge", s.handleNotificationBadge)
 
@@ -244,6 +246,7 @@ func (s *Server) Routes() http.Handler {
 			r.With(s.require(auth.PermSettingsManage)).Get("/settings", s.handleSettingsForm)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings", s.handleSettings)
 			r.With(s.require(auth.PermSettingsManage)).Get("/settings/website-chat", s.handleWebsiteChatForm)
+			r.With(s.require(auth.PermSettingsManage)).Post("/settings/csat", s.handleCSATSetting)
 			r.With(s.require(auth.PermSettingsManage)).Post("/settings/widget", s.handleWidgetSettings)
 			r.Group(func(r chi.Router) {
 				r.Use(s.require(auth.PermSettingsManage))

@@ -19,6 +19,9 @@ type WidgetThreadView struct {
 	// NewVisitor shows the optional name and email fields.
 	NewVisitor bool
 	Error      string
+	// AskRating shows 1–5 buttons after a closed conversation's survey.
+	AskRating bool
+	Base      string
 }
 
 templ WidgetPage(v WidgetView) {
@@ -113,6 +116,20 @@ templ WidgetThread(v WidgetThreadView) {
 			@Thread(v.Messages, true)
 		</div>
 	}
+	if v.AskRating {
+		<div class="mt-4 rounded-2xl border border-soft-mist bg-paper-white p-3" role="group" aria-labelledby="rate-label">
+			<p id="rate-label" class="text-center text-body-sm font-emphasis">How did we do? · Bagaimana layanan kami?</p>
+			<div class="mt-2 flex justify-center gap-1.5">
+				for _, n := range []string{"1", "2", "3", "4", "5"} {
+					<form hx-post={ v.Base + "/messages" } hx-target="#wthread" hx-swap="innerHTML">
+						<input type="hidden" name="body" value={ n }/>
+						<button type="submit" class="btn btn-ghost h-11 w-11 border border-soft-mist px-0 tabular-nums" aria-label={ ratingLabel(n) }>{ n }</button>
+					</form>
+				}
+			</div>
+			<p class="mt-1.5 flex justify-between px-1 text-caption text-stone-gray"><span>Poor</span><span>Great</span></p>
+		</div>
+	}
 	if v.Closed {
 		<p class="mt-4 text-center text-caption text-stone-gray">This conversation has ended. Write below to start a new one.</p>
 	}
@@ -131,4 +148,8 @@ templ WidgetThread(v WidgetThreadView) {
 		}
 	</div>
 	<p id="werror" class="error mt-1.5 empty:hidden" role="alert" hx-swap-oob="true">{ v.Error }</p>
+}
+
+func ratingLabel(n string) string {
+	return n + " out of 5"
 }

@@ -97,6 +97,9 @@ func (s *Service) PostBotReply(ctx context.Context, orgID, convID uuid.UUID, in 
 		if err := q.SetBotActive(ctx, store.SetBotActiveParams{ID: convID, HandoffReason: in.Reason}); err != nil {
 			return err
 		}
+		if err := q.MarkHandedOver(ctx, convID); err != nil {
+			return err
+		}
 		return s.queue.RouteConversation(ctx, tx, orgID, convID, 0)
 	})
 	if err != nil {
@@ -121,6 +124,9 @@ func (s *Service) TakeOver(ctx context.Context, agent store.User, convID uuid.UU
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		if err := q.SetBotActive(ctx, store.SetBotActiveParams{ID: convID, HandoffReason: "agent_took_over"}); err != nil {
+			return err
+		}
+		if err := q.MarkHandedOver(ctx, convID); err != nil {
 			return err
 		}
 		if c.AssigneeID == nil {

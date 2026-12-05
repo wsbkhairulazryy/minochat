@@ -2,6 +2,22 @@
 
 Product decisions confirmed by the owner, with the date. Newest first.
 
+## Phase 7 defaults (5 December 2026)
+
+Chosen while building Phase 7; change any of them by asking.
+
+| Topic | Default |
+|---|---|
+| Who sees reports | Admins and supervisors |
+| Periods | Last 7 days, last 30 days, this month, or chosen dates (up to a year), in the company's time zone; filter by channel |
+| "Answered by AI alone" | Conversations the assistant started and never handed over, out of all it started |
+| First reply from a person | From the customer's first message, or from the handover when the assistant answered first; median, around the clock |
+| Time to close | From the first message to closing; median |
+| Ticket targets in reports | Share of targets that came due in the period and were met (business hours, as in Phase 6) |
+| Satisfaction survey | **On**: when a conversation is closed (and someone or the assistant replied), the customer is asked to rate 1–5 in English and Malay; buttons in the website chat, a typed number on WhatsApp (only within the 24-hour window). Accepted for 3 days, once per conversation. Turn off under Settings → Company |
+| Satisfied | Ratings of 4 or 5; ratings of 1 or 2 are listed to follow up |
+| CSV | Conversations, tickets and people for the chosen period, UTF-8 for Excel; cells that look like formulas are made safe |
+
 ## Phase 6 defaults (5 December 2026)
 
 Chosen while building Phase 6; change any of them by asking.

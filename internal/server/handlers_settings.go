@@ -35,6 +35,7 @@ func (s *Server) settingsView(r *http.Request, f templates.Form, days []int16, w
 			"welcome": o.WidgetWelcome, "origins": strings.Join(o.WidgetAllowedOrigins, "\n"),
 		}}
 	}
+	v.CSAT = o.CsatEnabled
 	v.EmbedCode = `<script src="` + strings.TrimRight(s.BaseURL, "/") + `/widget.js" data-company="` + o.Slug + `" async></script>`
 	return v
 }

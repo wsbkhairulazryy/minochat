@@ -14,7 +14,7 @@ import (
 const createOrganization = `-- name: CreateOrganization :one
 INSERT INTO organizations (name, slug, timezone)
 VALUES ($1, $2, $3)
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled
 `
 
 type CreateOrganizationParams struct {
@@ -45,12 +45,13 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 		&i.AutoAssign,
 		&i.MaxChatsPerAgent,
 		&i.TicketSeq,
+		&i.CsatEnabled,
 	)
 	return i, err
 }
 
 const getOrganization = `-- name: GetOrganization :one
-SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq FROM organizations
+SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled FROM organizations
 WHERE id = $1
 `
 
@@ -76,12 +77,13 @@ func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (Organizati
 		&i.AutoAssign,
 		&i.MaxChatsPerAgent,
 		&i.TicketSeq,
+		&i.CsatEnabled,
 	)
 	return i, err
 }
 
 const getOrganizationBySlug = `-- name: GetOrganizationBySlug :one
-SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq FROM organizations
+SELECT id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled FROM organizations
 WHERE slug = $1
 `
 
@@ -107,6 +109,7 @@ func (q *Queries) GetOrganizationBySlug(ctx context.Context, slug string) (Organ
 		&i.AutoAssign,
 		&i.MaxChatsPerAgent,
 		&i.TicketSeq,
+		&i.CsatEnabled,
 	)
 	return i, err
 }
@@ -116,7 +119,7 @@ UPDATE organizations
 SET name = $2, timezone = $3, business_days = $4,
     business_open_minute = $5, business_close_minute = $6
 WHERE id = $1
-RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq
+RETURNING id, name, slug, timezone, created_at, updated_at, business_days, business_open_minute, business_close_minute, widget_welcome, widget_allowed_origins, ai_webchat, ai_whatsapp, ai_name, ai_instructions, auto_assign, max_chats_per_agent, ticket_seq, csat_enabled
 `
 
 type UpdateOrganizationSettingsParams struct {
@@ -157,6 +160,7 @@ func (q *Queries) UpdateOrganizationSettings(ctx context.Context, arg UpdateOrga
 		&i.AutoAssign,
 		&i.MaxChatsPerAgent,
 		&i.TicketSeq,
+		&i.CsatEnabled,
 	)
 	return i, err
 }

@@ -714,6 +714,19 @@ type Conversation struct {
 	RoutedAt             *time.Time         `json:"routed_at"`
 	Summary              string             `json:"summary"`
 	SummaryAt            *time.Time         `json:"summary_at"`
+	BotStarted           bool               `json:"bot_started"`
+	HandedOverAt         *time.Time         `json:"handed_over_at"`
+	FirstAgentReplyAt    *time.Time         `json:"first_agent_reply_at"`
+	CsatRequestedAt      *time.Time         `json:"csat_requested_at"`
+}
+
+type CsatResponse struct {
+	ID             int64      `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	ConversationID uuid.UUID  `json:"conversation_id"`
+	AgentID        *uuid.UUID `json:"agent_id"`
+	Rating         int16      `json:"rating"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 type Integration struct {
@@ -804,6 +817,7 @@ type Organization struct {
 	AutoAssign           bool      `json:"auto_assign"`
 	MaxChatsPerAgent     int32     `json:"max_chats_per_agent"`
 	TicketSeq            int64     `json:"ticket_seq"`
+	CsatEnabled          bool      `json:"csat_enabled"`
 }
 
 type PasswordToken struct {

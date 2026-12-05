@@ -101,6 +101,13 @@ command line: `GEMINI_LIVE=1 GEMINI_API_KEY=... go test -run Live ./internal/gem
 4. Tickets have comments, history and targets; the **bell** shows what needs
    you, and missed targets are emailed.
 
+### Trying reports
+
+Close a conversation from the inbox: the customer is asked to rate it (1–5).
+Then open **Reports** (admins and supervisors) for volume, how much the AI
+assistant handled alone, reply and close times, handover reasons,
+satisfaction, tickets and each person's numbers; **Download CSV** exports them.
+
 Run `make help` for every command.
 
 ## Dev services

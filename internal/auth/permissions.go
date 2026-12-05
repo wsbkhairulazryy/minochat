@@ -14,11 +14,12 @@ const (
 	PermSettingsManage Permission = "settings.manage"
 	PermKnowledge      Permission = "knowledge.manage"
 	PermRepliesManage  Permission = "replies.manage"
+	PermReportsView    Permission = "reports.view"
 )
 
 var rolePermissions = map[store.UserRole][]Permission{
-	store.UserRoleAdmin:      {PermUsersView, PermUsersManage, PermAuditView, PermSystemView, PermSettingsManage, PermKnowledge, PermRepliesManage},
-	store.UserRoleSupervisor: {PermUsersView, PermAuditView, PermKnowledge, PermRepliesManage},
+	store.UserRoleAdmin:      {PermUsersView, PermUsersManage, PermAuditView, PermSystemView, PermSettingsManage, PermKnowledge, PermRepliesManage, PermReportsView},
+	store.UserRoleSupervisor: {PermUsersView, PermAuditView, PermKnowledge, PermRepliesManage, PermReportsView},
 	store.UserRoleAgent:      {},
 }
 

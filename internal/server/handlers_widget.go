@@ -109,6 +109,14 @@ func (s *Server) widgetThread(r *http.Request, token string) (templates.WidgetTh
 		return v, err
 	}
 	v.Closed = th.Conversation.Status == store.ConversationStatusClosed
+	v.Base = "/widget/" + o.Slug
+	if c := th.Conversation; v.Closed && c.CsatRequestedAt != nil && time.Since(*c.CsatRequestedAt) < conversation.CSATWindow {
+		rated, err := s.Queries.HasCSATResponse(r.Context(), c.ID)
+		if err != nil {
+			return v, err
+		}
+		v.AskRating = !rated
+	}
 	v.Messages = messageViews(r.WithContext(context.WithValue(r.Context(), orgKey{}, o)), th.Messages, "You", true, o.Name)
 	return v, nil
 }

@@ -120,7 +120,8 @@ WHERE id = $1;
 -- An agent's reply ends the wait and assigns the conversation to them if nobody has it.
 UPDATE conversations
 SET last_message_at = now(), last_message_preview = $2, waiting_since = NULL,
-    assignee_id = coalesce(assignee_id, sqlc.arg(user_id)::uuid)
+    assignee_id = coalesce(assignee_id, sqlc.arg(user_id)::uuid),
+    first_agent_reply_at = coalesce(first_agent_reply_at, now())
 WHERE id = $1;
 
 -- name: RecordAutoReply :exec

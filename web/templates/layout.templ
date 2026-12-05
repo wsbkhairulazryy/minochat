@@ -88,6 +88,9 @@ templ navItems(v *Viewer, active Nav, inMenu bool) {
 		@navLink("/knowledge", "Knowledge", active == NavKnowledge, inMenu)
 	}
 	@navLink("/replies", "Saved replies", active == NavReplies, inMenu)
+	if v.CanReports {
+		@navLink("/reports", "Reports", active == NavReports, inMenu)
+	}
 	if v.CanUsers {
 		@navLink("/users", "Users", active == NavUsers, inMenu)
 	}

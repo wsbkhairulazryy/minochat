@@ -251,6 +251,26 @@ customer sends "#1001" ──► answered at once from their own tickets (no AI,
   `ticket` event. Live wrappers use `hx-disinherit="*"` so the forms inside
   them keep normal page navigation.
 
+## Reports (Phase 7)
+
+- **Facts recorded as they happen:** `conversations.bot_started`,
+  `handed_over_at`, `first_agent_reply_at` and `csat_requested_at` (filled
+  in for old conversations by the migration), and `csat_responses` (one
+  rating per conversation, with the agent who had it).
+- **Satisfaction survey:** closing a conversation posts the question (on
+  WhatsApp only within the 24-hour window). A reply of just a number from 1
+  to 5 within 3 days is recorded against the closed conversation instead of
+  starting a new one; the website chat also shows 1–5 buttons.
+- **The page** (`/reports`): SQL aggregates with medians
+  (`percentile_cont`), days bucketed in the company's time zone. Charts are
+  SVG drawn on the server (`internal/report` lays them out), so they work
+  under the strict security policy with no chart library: each mark has a
+  `<title>` tooltip and an accessible label, and every chart has a table
+  view or the numbers beside it. Series colours (`chart-1`, `chart-2`) were
+  checked for colour-blind separation.
+- **CSV export** (`/reports/export?kind=conversations|tickets|agents`) with a
+  UTF-8 byte-order mark for Excel, and formula-looking cells prefixed with `'`.
+
 ### Health endpoints
 
 - `GET /healthz` says whether the process is alive. It never checks dependencies.
@@ -266,6 +286,6 @@ customer sends "#1001" ──► answered at once from their own tickets (no AI,
 | 3. WhatsApp | Cloud API webhook and signature check, text, media and buttons, delivery receipts, 24-hour window, template messages | Done (with simulator; real Meta number pending) |
 | 4. AI assistant | Knowledge base upload, chunking and embeddings, answers from retrieved documents (RAG), guardrails, Malay and English, test playground | Done (Gemini free tier, fictional knowledge) |
 | 5. Human handoff | Handoff triggers, team queues, auto-assignment, agent status, canned replies, internal notes, give back to bot, AI-suggested replies and summaries | Done (routing by topic with Gemini) |
-| 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | **Done** |
-| 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | |
+| 6. Ticketing | Tickets from chats, status, priority, category, SLA timers and alerts, comments, notifications, ticket lookup on WhatsApp | Done |
+| 7. Reports | Volume, response and resolution times, bot deflection rate, handoff reasons, agent performance, CSAT, CSV export | **Done** |
 | 8. Go-live | Backups, monitoring, data-protection (PDPA) tooling, load test, deploy pipeline | |

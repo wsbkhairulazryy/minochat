@@ -28,6 +28,7 @@ type Querier interface {
 	CountUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
+	CreateCSATResponse(ctx context.Context, arg CreateCSATResponseParams) error
 	CreateContact(ctx context.Context, arg CreateContactParams) (Contact, error)
 	CreateContactIdentity(ctx context.Context, arg CreateContactIdentityParams) error
 	CreateConversation(ctx context.Context, arg CreateConversationParams) (Conversation, error)
@@ -60,6 +61,8 @@ type Querier interface {
 	DeleteTicketCategory(ctx context.Context, arg DeleteTicketCategoryParams) (int64, error)
 	DisableUserTOTP(ctx context.Context, id uuid.UUID) error
 	EnableUserTOTP(ctx context.Context, arg EnableUserTOTPParams) error
+	ExportConversations(ctx context.Context, arg ExportConversationsParams) ([]ExportConversationsRow, error)
+	ExportTickets(ctx context.Context, arg ExportTicketsParams) ([]ExportTicketsRow, error)
 	// ---- contacts ---------------------------------------------------------------
 	FindContactByIdentity(ctx context.Context, arg FindContactByIdentityParams) (Contact, error)
 	// For the customer's own "#1042" lookup: only their tickets.
@@ -91,6 +94,7 @@ type Querier interface {
 	GetUserInOrganization(ctx context.Context, arg GetUserInOrganizationParams) (User, error)
 	// The assistant answers again; the conversation leaves the agent's queue.
 	HandBackToBot(ctx context.Context, id uuid.UUID) error
+	HasCSATResponse(ctx context.Context, conversationID uuid.UUID) (bool, error)
 	LatestContactMessageID(ctx context.Context, conversationID uuid.UUID) (int64, error)
 	// Everyone active, with how many open conversations they have.
 	ListAgentLoad(ctx context.Context, organizationID uuid.UUID) ([]ListAgentLoadRow, error)
@@ -140,11 +144,16 @@ type Querier interface {
 	// hand out the same conversation.
 	ListWaitingForAgent(ctx context.Context, organizationID uuid.UUID) ([]ListWaitingForAgentRow, error)
 	MarkAllKBDocumentsProcessing(ctx context.Context, organizationID uuid.UUID) ([]uuid.UUID, error)
+	// Reports. Every query takes a period [from_at, to_at) and a channel
+	// ('' for all). Times are in seconds.
+	MarkBotStarted(ctx context.Context, id uuid.UUID) error
+	MarkCSATRequested(ctx context.Context, id uuid.UUID) error
 	// ---- routing -----------------------------------------------------------------
 	MarkConversationRouted(ctx context.Context, id uuid.UUID) error
 	// An agent replied to the customer in the ticket's conversation.
 	MarkConversationTicketsResponded(ctx context.Context, conversationID *uuid.UUID) ([]uuid.UUID, error)
 	MarkFirstResponseBreached(ctx context.Context, id uuid.UUID) error
+	MarkHandedOver(ctx context.Context, id uuid.UUID) error
 	MarkMessageFailed(ctx context.Context, arg MarkMessageFailedParams) error
 	MarkMessagePending(ctx context.Context, id int64) error
 	MarkMessageSent(ctx context.Context, arg MarkMessageSentParams) error
@@ -170,6 +179,14 @@ type Querier interface {
 	// Same password, stronger hash settings: sessions stay valid.
 	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) error
 	ReopenConversation(ctx context.Context, id uuid.UUID) error
+	ReportAgents(ctx context.Context, arg ReportAgentsParams) ([]ReportAgentsRow, error)
+	ReportCSAT(ctx context.Context, arg ReportCSATParams) (ReportCSATRow, error)
+	ReportConversations(ctx context.Context, arg ReportConversationsParams) (ReportConversationsRow, error)
+	ReportDailyVolume(ctx context.Context, arg ReportDailyVolumeParams) ([]ReportDailyVolumeRow, error)
+	ReportHandoffReasons(ctx context.Context, arg ReportHandoffReasonsParams) ([]ReportHandoffReasonsRow, error)
+	ReportLowRatings(ctx context.Context, arg ReportLowRatingsParams) ([]ReportLowRatingsRow, error)
+	ReportTicketCategories(ctx context.Context, arg ReportTicketCategoriesParams) ([]ReportTicketCategoriesRow, error)
+	ReportTickets(ctx context.Context, arg ReportTicketsParams) (ReportTicketsRow, error)
 	RevokeOtherUserSessions(ctx context.Context, arg RevokeOtherUserSessionsParams) (int64, error)
 	// Invalidates every unused link for a user.
 	RevokePasswordTokens(ctx context.Context, userID uuid.UUID) error
@@ -177,6 +194,7 @@ type Querier interface {
 	// The chunks closest in meaning to the query, with their document titles.
 	SearchKB(ctx context.Context, arg SearchKBParams) ([]SearchKBRow, error)
 	SetBotActive(ctx context.Context, arg SetBotActiveParams) error
+	SetCSATEnabled(ctx context.Context, arg SetCSATEnabledParams) error
 	SetContactPhone(ctx context.Context, arg SetContactPhoneParams) error
 	SetConversationAssignee(ctx context.Context, arg SetConversationAssigneeParams) error
 	SetConversationSummary(ctx context.Context, arg SetConversationSummaryParams) error

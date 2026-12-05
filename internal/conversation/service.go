@@ -286,6 +286,11 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 		res.Contact = contact
 
 		conv, err = q.GetLatestConversationForContact(ctx, store.GetLatestConversationForContactParams{ContactID: contact.ID, Channel: in.Channel})
+		// A rating ("5") for the conversation that was just closed.
+		if n, ok := rating(in.Body); err == nil && ok && in.MediaKind == "" && s.awaitingRating(ctx, q, conv) {
+			res.ConversationID = conv.ID
+			return s.recordRating(ctx, tx, o, conv, in, n)
+		}
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && conv.Status == store.ConversationStatusClosed) {
 			newConversation = true
 			conv, err = q.CreateConversation(ctx, store.CreateConversationParams{
@@ -295,6 +300,7 @@ func (s *Service) Receive(ctx context.Context, o store.Organization, in Inbound)
 			if err == nil && s.botEnabled(ctx, o, in.Channel) {
 				if err = q.SetBotActive(ctx, store.SetBotActiveParams{ID: conv.ID, BotActive: true}); err == nil {
 					conv.BotActive = true
+					err = q.MarkBotStarted(ctx, conv.ID)
 				}
 			}
 		}
@@ -556,6 +562,9 @@ func (s *Service) SetClosed(ctx context.Context, agent store.User, id uuid.UUID,
 		return err
 	}
 	s.publishChange(ctx, c, realtime.EventConversation)
+	if closed {
+		s.askForRating(ctx, c)
+	}
 	if closed && c.AssigneeID != nil && s.queue != nil {
 		// The agent has room for another conversation.
 		return s.queue.AssignWaiting(ctx, agent.OrganizationID)

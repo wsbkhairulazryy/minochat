@@ -1,0 +1,317 @@
+package templates
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/wsbkhairulazryy/minochat/internal/report"
+)
+
+// Tile is one headline number.
+type Tile struct {
+	Label string
+	Value string
+	Note  string // what it's out of, or how it's measured
+}
+
+// BarRow is one row of a horizontal bar list.
+type BarRow struct {
+	Label   string
+	Value   int64
+	Percent int // of the largest row, for the bar length
+	Share   string
+}
+
+// AgentRow is one person's numbers for the period.
+type AgentReportRow struct {
+	Name          string
+	Role          string
+	Conversations int64
+	Closed        int64
+	Replies       int64
+	FirstReply    string
+	Tickets       int64
+	CSAT          string
+}
+
+// LowRating is a poor rating to follow up.
+type LowRating struct {
+	Rating         string
+	When           string
+	ConversationID string
+	Contact        string
+	Agent          string
+}
+
+// ReportsView is the reports page.
+type ReportsView struct {
+	Period    report.Period
+	Channel   string
+	FromInput string
+	ToInput   string
+	Error     string
+
+	Conversations []Tile
+	Volume        report.Columns
+	VolumePhone   report.Columns
+	VolumeRows    []VolumeRow
+	VolumeTotal   int64
+	Handoffs      []BarRow
+	HandoffTotal  int64
+	Satisfaction  []Tile
+	Ratings       []BarRow
+	LowRatings    []LowRating
+	Tickets       []Tile
+	Categories    []BarRow
+	Agents        []AgentReportRow
+	CSATEnabled   bool
+}
+
+// VolumeRow is one day in the volume table.
+type VolumeRow struct {
+	Day      string
+	Webchat  int64
+	WhatsApp int64
+}
+
+func (v ReportsView) query(extra ...string) string {
+	q := url.Values{"range": {v.Period.Key}}
+	if v.Period.Key == "custom" {
+		q.Set("from", v.FromInput)
+		q.Set("to", v.ToInput)
+	}
+	if v.Channel != "" {
+		q.Set("channel", v.Channel)
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		q.Set(extra[i], extra[i+1])
+	}
+	return q.Encode()
+}
+
+func f1(x float64) string { return fmt.Sprintf("%.1f", x) }
+
+templ ReportsPage(v ReportsView) {
+	@AppLayout("Reports", NavReports) {
+		@PageHeader("Reports", v.Period.Label+". Times are measured around the clock; ticket targets use business hours.") {
+			<details class="group relative">
+				<summary class="btn btn-ghost list-none border border-soft-mist [&::-webkit-details-marker]:hidden">Download CSV</summary>
+				<div class="absolute right-0 z-10 mt-2 w-60 rounded-2xl border border-soft-mist bg-paper-white p-2">
+					<a href={ templ.SafeURL("/reports/export?" + v.query("kind", "conversations")) } class="flex h-10 items-center rounded-lg px-3 text-body-sm hover:bg-warm-parchment" hx-boost="false">Conversations</a>
+					<a href={ templ.SafeURL("/reports/export?" + v.query("kind", "tickets")) } class="flex h-10 items-center rounded-lg px-3 text-body-sm hover:bg-warm-parchment" hx-boost="false">Tickets</a>
+					<a href={ templ.SafeURL("/reports/export?" + v.query("kind", "agents")) } class="flex h-10 items-center rounded-lg px-3 text-body-sm hover:bg-warm-parchment" hx-boost="false">Agents</a>
+				</div>
+			</details>
+		}
+		<form method="get" action="/reports" class="mb-8 flex flex-wrap items-end gap-3" aria-label="Report period">
+			<div>
+				<label class="label" for="range">Period</label>
+				<select id="range" name="range" class="input w-44">
+					<option value="7d" selected?={ v.Period.Key == "7d" }>Last 7 days</option>
+					<option value="30d" selected?={ v.Period.Key == "30d" }>Last 30 days</option>
+					<option value="month" selected?={ v.Period.Key == "month" }>This month</option>
+					<option value="custom" selected?={ v.Period.Key == "custom" }>Choose dates</option>
+				</select>
+			</div>
+			<div>
+				<label class="label" for="from">From</label>
+				<input class="input w-40" type="date" id="from" name="from" value={ v.FromInput }/>
+			</div>
+			<div>
+				<label class="label" for="to">To</label>
+				<input class="input w-40" type="date" id="to" name="to" value={ v.ToInput }/>
+			</div>
+			<div>
+				<label class="label" for="channel">Channel</label>
+				<select id="channel" name="channel" class="input w-40">
+					<option value="" selected?={ v.Channel == "" }>All channels</option>
+					<option value="webchat" selected?={ v.Channel == "webchat" }>Website chat</option>
+					<option value="whatsapp" selected?={ v.Channel == "whatsapp" }>WhatsApp</option>
+				</select>
+			</div>
+			<button type="submit" class="btn btn-secondary">Show</button>
+			<p class="hint mt-0 w-full">Dates apply with "Choose dates".</p>
+			if v.Error != "" {
+				<p class="error w-full" role="alert">{ v.Error }</p>
+			}
+		</form>
+		<div class="space-y-10">
+			<section aria-labelledby="conv-heading">
+				<h2 id="conv-heading" class="mb-4 text-subheading">Conversations</h2>
+				@tiles(v.Conversations)
+				<div class="card mt-4 p-6">
+					<div class="flex flex-wrap items-baseline justify-between gap-3">
+						<h3 class="font-emphasis">New conversations per day</h3>
+						<ul class="flex gap-4 text-body-sm" aria-label="Legend">
+							<li class="flex items-center gap-2"><svg width="12" height="12" aria-hidden="true"><rect width="12" height="12" rx="3" class="fill-chart-1"></rect></svg>Website chat</li>
+							<li class="flex items-center gap-2"><svg width="12" height="12" aria-hidden="true"><rect width="12" height="12" rx="3" class="fill-chart-2"></rect></svg>WhatsApp</li>
+						</ul>
+					</div>
+					if v.VolumeTotal == 0 {
+						<p class="mt-4 text-body-sm text-stone-gray">No conversations in this period.</p>
+					} else {
+						<div class="hidden sm:block">
+							@columnsChart(v.Volume)
+						</div>
+						<div class="sm:hidden">
+							@columnsChart(v.VolumePhone)
+						</div>
+						<details class="mt-2">
+							<summary class="cursor-pointer py-2 text-body-sm text-stone-gray">Show as a table</summary>
+							<div class="max-h-72 overflow-y-auto" tabindex="0" aria-label="Conversations per day">
+								<table class="w-full text-left text-body-sm">
+									<thead class="text-stone-gray"><tr><th scope="col" class="py-1 font-emphasis">Day</th><th scope="col" class="py-1 font-emphasis">Website chat</th><th scope="col" class="py-1 font-emphasis">WhatsApp</th></tr></thead>
+									<tbody>
+										for _, r := range v.VolumeRows {
+											<tr class="border-t border-soft-mist"><td class="py-1">{ r.Day }</td><td class="py-1 tabular-nums">{ i64toa(r.Webchat) }</td><td class="py-1 tabular-nums">{ i64toa(r.WhatsApp) }</td></tr>
+										}
+									</tbody>
+								</table>
+							</div>
+						</details>
+					}
+				</div>
+				<div class="card mt-4 p-6">
+					<h3 class="font-emphasis">Why the AI assistant handed over</h3>
+					<p class="mt-1 text-body-sm text-stone-gray">Conversations it started that went to a person.</p>
+					if len(v.Handoffs) == 0 {
+						<p class="mt-4 text-body-sm text-stone-gray">No handovers in this period.</p>
+					} else {
+						@barList(v.Handoffs, "handovers")
+					}
+				</div>
+			</section>
+			<section aria-labelledby="csat-heading">
+				<h2 id="csat-heading" class="mb-4 text-subheading">Customer satisfaction</h2>
+				if !v.CSATEnabled {
+					<p class="mb-4 text-body-sm text-stone-gray">The survey is off. Turn it on under <a href="/settings" class="link">Settings → Company</a>.</p>
+				}
+				@tiles(v.Satisfaction)
+				<div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+					<div class="card p-6">
+						<h3 class="font-emphasis">Ratings</h3>
+						@barList(v.Ratings, "ratings")
+					</div>
+					<div class="card p-6">
+						<h3 class="font-emphasis">Low ratings to follow up</h3>
+						if len(v.LowRatings) == 0 {
+							<p class="mt-2 text-body-sm text-stone-gray">None in this period.</p>
+						} else {
+							<ul class="mt-2 divide-y divide-soft-mist" role="list">
+								for _, l := range v.LowRatings {
+									<li class="py-2 text-body-sm">
+										<a href={ templ.SafeURL("/inbox/" + l.ConversationID + "?view=closed") } class="link">{ l.Contact }</a>
+										<span class="font-emphasis">· { l.Rating } out of 5</span>
+										<span class="block text-caption text-stone-gray">{ l.When } · { firstOr(l.Agent, "No agent") }</span>
+									</li>
+								}
+							</ul>
+						}
+					</div>
+				</div>
+			</section>
+			<section aria-labelledby="tickets-heading">
+				<h2 id="tickets-heading" class="mb-4 text-subheading">Tickets</h2>
+				@tiles(v.Tickets)
+				<div class="card mt-4 p-6">
+					<h3 class="font-emphasis">Opened by category</h3>
+					if len(v.Categories) == 0 {
+						<p class="mt-2 text-body-sm text-stone-gray">No tickets opened in this period.</p>
+					} else {
+						@barList(v.Categories, "tickets")
+					}
+				</div>
+			</section>
+			<section aria-labelledby="agents-heading">
+				<h2 id="agents-heading" class="mb-4 text-subheading">People</h2>
+				<div class="card overflow-x-auto p-0">
+					<table class="table-stack w-full text-left text-body-sm">
+						<thead class="border-b border-soft-mist text-stone-gray">
+							<tr>
+								<th scope="col" class="px-4 py-3 font-emphasis">Name</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Conversations</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Closed</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Replies</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Median first reply</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Tickets solved</th>
+								<th scope="col" class="px-4 py-3 font-emphasis">Satisfaction</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-soft-mist">
+							for _, a := range v.Agents {
+								<tr>
+									<td class="px-4 py-3"><span class="font-emphasis">{ a.Name }</span> <span class="text-stone-gray">· { a.Role }</span></td>
+									<td class="px-4 py-3 tabular-nums" data-label="Conversations">{ i64toa(a.Conversations) }</td>
+									<td class="px-4 py-3 tabular-nums" data-label="Closed">{ i64toa(a.Closed) }</td>
+									<td class="px-4 py-3 tabular-nums" data-label="Replies">{ i64toa(a.Replies) }</td>
+									<td class="px-4 py-3 tabular-nums" data-label="Median first reply">{ a.FirstReply }</td>
+									<td class="px-4 py-3 tabular-nums" data-label="Tickets solved">{ i64toa(a.Tickets) }</td>
+									<td class="px-4 py-3 tabular-nums" data-label="Satisfaction">{ a.CSAT }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</section>
+		</div>
+	}
+}
+
+templ tiles(list []Tile) {
+	<dl class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+		for _, t := range list {
+			<div class="card p-5">
+				<dt class="text-body-sm text-stone-gray">{ t.Label }</dt>
+				<dd class="mt-1 text-heading-sm tabular-nums">{ t.Value }</dd>
+				if t.Note != "" {
+					<dd class="mt-1 text-caption text-stone-gray">{ t.Note }</dd>
+				}
+			</div>
+		}
+	</dl>
+}
+
+// barList is a single-series horizontal bar list: label, bar, value.
+templ barList(rows []BarRow, unit string) {
+	<ul class="mt-4 space-y-3" role="list">
+		for _, r := range rows {
+			<li class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-body-sm sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]">
+				<span class="col-span-2 sm:col-span-1 sm:truncate">{ r.Label }</span>
+				<svg class="h-3 w-full" role="img" aria-label={ fmt.Sprintf("%s: %d %s", r.Label, r.Value, unit) }>
+					<title>{ fmt.Sprintf("%s: %d %s (%s)", r.Label, r.Value, unit, r.Share) }</title>
+					if r.Percent > 0 {
+						<rect x="0" y="0" height="12" rx="4" width={ fmt.Sprintf("%d%%", r.Percent) } class="fill-chart-1"></rect>
+						<rect x="0" y="0" height="12" width={ fmt.Sprintf("%d%%", min(r.Percent, 2)) } class="fill-chart-1"></rect>
+					}
+				</svg>
+				<span class="tabular-nums"><span class="font-emphasis">{ i64toa(r.Value) }</span> <span class="text-stone-gray">{ r.Share }</span></span>
+			</li>
+		}
+	</ul>
+}
+
+// columnsChart is the stacked daily columns (website chat, WhatsApp).
+templ columnsChart(c report.Columns) {
+	<svg class="mt-4 h-auto w-full" viewBox={ fmt.Sprintf("0 0 %d %d", c.Width, c.Height) } role="group" aria-label="New conversations per day">
+		for _, t := range c.Ticks {
+			<line x1={ f1(c.Left) } x2={ f1(c.Right) } y1={ f1(t.Y) } y2={ f1(t.Y) } class="stroke-soft-mist" stroke-width="1"></line>
+			<text x={ f1(c.Left - 8) } y={ f1(t.Y + 4) } text-anchor="end" class="fill-stone-gray text-[11px] tabular-nums">{ t.Label }</text>
+		}
+		for _, col := range c.Cols {
+			<g class="chart-mark" tabindex="0" role="img" aria-label={ col.Title }>
+				<title>{ col.Title }</title>
+				<rect class="chart-hit" x={ f1(col.X - 4) } y="0" width={ f1(col.W + 8) } height={ f1(c.Base) } fill="transparent"></rect>
+				if col.Lower.Path != "" {
+					<path d={ col.Lower.Path } class="chart-fill fill-chart-1"></path>
+				}
+				if col.Upper.Path != "" {
+					<path d={ col.Upper.Path } class="chart-fill fill-chart-2"></path>
+				}
+				if col.ShowTag {
+					<text x={ f1(col.X + col.W/2) } y={ f1(c.Base + 18) } text-anchor="middle" class="fill-stone-gray text-[11px]">{ col.Label }</text>
+				}
+			</g>
+		}
+		<line x1={ f1(c.Left) } x2={ f1(c.Right) } y1={ f1(c.Base) } y2={ f1(c.Base) } class="stroke-ink-charcoal/40" stroke-width="1"></line>
+	</svg>
+}
