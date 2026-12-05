@@ -1,6 +1,6 @@
 module github.com/wsbkhairulazryy/minochat
 
-go 1.26.0
+go 1.26.11
 
 require (
 	github.com/a-h/templ v0.3.1118
