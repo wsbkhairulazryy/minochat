@@ -32,10 +32,16 @@ tools: $(TAILWIND) ## Install code generators (templ, sqlc) and Tailwind
 	go install github.com/a-h/templ/cmd/templ@$(TEMPL_VERSION)
 	go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
 
+# Downloaded under a temporary name first, so an interrupted download never
+# leaves a broken binary behind. On macOS the binary is re-signed (ad hoc):
+# without a valid signature macOS stops it with "Killed: 9".
 $(TAILWIND):
 	mkdir -p $(BIN)
-	curl -sSfL -o $@ https://github.com/tailwindlabs/tailwindcss/releases/download/$(TAILWIND_VERSION)/tailwindcss-$(TAILWIND_OS)-$(TAILWIND_ARCH)
-	chmod +x $@
+	curl -sSfL -o $@.download https://github.com/tailwindlabs/tailwindcss/releases/download/$(TAILWIND_VERSION)/tailwindcss-$(TAILWIND_OS)-$(TAILWIND_ARCH)
+	chmod +x $@.download
+	@if [ "$$(uname -s)" = "Darwin" ]; then codesign --force --sign - $@.download; fi
+	mv $@.download $@
+	$@ --help >/dev/null
 
 ## ---- development -------------------------------------------------------
 
@@ -101,7 +107,7 @@ dev-css: $(TAILWIND)
 dev-server:
 	go run github.com/air-verse/air@v1.62.0 \
 		--build.cmd "go build -o $(BIN)/app ./cmd/app" \
-		--build.entrypoint "$(BIN)/app" --build.args_bin "serve" \
+		--build.bin "$(BIN)/app" --build.args_bin "serve" \
 		--build.include_ext "go,css,js" --build.exclude_dir "bin,deploy,docs,node_modules" \
 		--build.exclude_regex "_test\\.go"
 
