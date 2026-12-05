@@ -103,7 +103,7 @@ templ BackLink(href, label string) {
 
 // SettingsTabs moves between the settings pages.
 templ SettingsTabs(current string) {
-	<nav class="-mt-2 mb-8 flex max-w-3xl flex-wrap border-b border-soft-mist sm:flex-nowrap sm:gap-1" aria-label="Settings">
+	<nav class="tabs-scroll -mt-2 mb-8 flex max-w-3xl overflow-x-auto border-b border-soft-mist sm:gap-1" aria-label="Settings" data-scroll-current>
 		@settingsTab(current, "company", "/settings", "Company", "")
 		@settingsTab(current, "widget", "/settings/website-chat", "Website chat", "Chat")
 		@settingsTab(current, "ai", "/settings/ai", "AI assistant", "AI")

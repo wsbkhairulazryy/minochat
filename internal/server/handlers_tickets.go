@@ -92,15 +92,24 @@ func slaLabels(r *http.Request, t store.Ticket, now time.Time) (first, solve tem
 func listTarget(first, solve templates.SLALabel, t store.Ticket) templates.SLALabel {
 	switch {
 	case first.Missed:
-		return templates.SLALabel{Text: "Reply " + strings.ToLower(first.Text), Missed: true}
+		return templates.SLALabel{Text: "Reply " + lowerFirst(first.Text), Missed: true}
 	case t.FirstRespondedAt == nil && t.Status == store.TicketStatusOpen:
-		return templates.SLALabel{Text: "Reply " + strings.ToLower(first.Text), Soon: first.Soon}
+		return templates.SLALabel{Text: "Reply " + lowerFirst(first.Text), Soon: first.Soon}
 	case solve.Missed:
-		return templates.SLALabel{Text: "Solve " + strings.ToLower(solve.Text), Missed: true}
+		return templates.SLALabel{Text: "Solve " + lowerFirst(solve.Text), Missed: true}
 	case t.Status == store.TicketStatusOpen:
-		return templates.SLALabel{Text: "Solve " + strings.ToLower(solve.Text), Soon: solve.Soon}
+		return templates.SLALabel{Text: "Solve " + lowerFirst(solve.Text), Soon: solve.Soon}
 	}
 	return solve
+}
+
+// lowerFirst lowercases the first letter only, so "Due by Mon 11:00"
+// becomes "due by Mon 11:00" after "Reply".
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
 }
 
 func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +141,7 @@ func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
 		tk := ticketFromList(t)
 		first, solve := slaLabels(r, tk, now)
 		v.Rows = append(v.Rows, templates.TicketRow{
-			Number: strconv.FormatInt(t.Number, 10), Subject: t.Subject, Contact: t.ContactName, Category: t.CategoryName,
+			Number: strconv.FormatInt(t.Number, 10), Subject: t.Subject, Contact: ticketContact(t.ContactName, t.ContactID), Category: t.CategoryName,
 			Status: ticket.StatusLabel(t.Status), Priority: ticket.PriorityLabel(t.Priority),
 			Urgent:   t.Priority == store.TicketPriorityUrgent || t.Priority == store.TicketPriorityHigh,
 			Assignee: t.AssigneeName, Target: listTarget(first, solve, tk),
@@ -305,6 +314,7 @@ func (s *Server) ticketView(r *http.Request, t store.GetTicketByNumberRow, f, cf
 	v := templates.TicketView{
 		Number: strconv.FormatInt(t.Number, 10), Subject: t.Subject, Description: t.Description,
 		Status: ticket.StatusLabel(t.Status), Contact: t.ContactName, ContactID: uuidStr(t.ContactID),
+		Priority: ticket.PriorityLabel(t.Priority), Urgent: t.Priority == store.TicketPriorityUrgent || t.Priority == store.TicketPriorityHigh,
 		Conversation: uuidStr(t.ConversationID), CreatedBy: t.CreatedByName, Created: displayTime(r, t.CreatedAt),
 		Form: f, CommentForm: cf, Priorities: pri, Categories: cats, Teams: teams, People: people,
 	}
@@ -552,4 +562,12 @@ func (s *Server) handleTicketCategoryDelete(w http.ResponseWriter, r *http.Reque
 	}
 	s.flash(ctx, "Category removed.")
 	s.redirect(w, r, "/settings/tickets")
+}
+
+// ticketContact names the ticket's customer ("" when it has none).
+func ticketContact(name string, id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return conversation.DisplayName(name, *id)
 }

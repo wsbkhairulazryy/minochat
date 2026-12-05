@@ -51,7 +51,7 @@ templ TeamsPage(v TeamsView) {
 						No teams yet. For example: Sales (prices, buying, stock), Billing (payments, refunds), Technical support (setup, faults).
 					</p>
 				} else {
-					<ul class="divide-y divide-soft-mist border-y border-soft-mist" role="list">
+					<ul class="divide-y divide-soft-mist border-t border-soft-mist" role="list">
 						for _, t := range v.Teams {
 							<li class="py-4">
 								<div class="flex flex-wrap items-baseline justify-between gap-2">

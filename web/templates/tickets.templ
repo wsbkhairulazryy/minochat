@@ -79,7 +79,7 @@ templ TicketsPage(v TicketListView) {
 								<th scope="col" class="px-4 py-3 font-emphasis">Ticket</th>
 								<th scope="col" class="px-4 py-3 font-emphasis">Status</th>
 								<th scope="col" class="px-4 py-3 font-emphasis">Priority</th>
-								<th scope="col" class="px-4 py-3 font-emphasis">Assigned to</th>
+								<th scope="col" class="whitespace-nowrap px-4 py-3 font-emphasis">Assigned to</th>
 								<th scope="col" class="px-4 py-3 font-emphasis">Target</th>
 							</tr>
 						</thead>
@@ -231,6 +231,8 @@ type TicketView struct {
 	Subject      string
 	Description  string
 	Status       string // label
+	Priority     string // label
+	Urgent       bool   // urgent or high
 	Contact      string
 	ContactID    string
 	Conversation string // id
@@ -253,7 +255,11 @@ templ TicketPage(v TicketView) {
 		<div id="ticket" hx-get={ "/tickets/" + v.Number } hx-trigger="live:ticket from:body" hx-select="#ticket-activity" hx-target="#ticket-activity" hx-swap="outerHTML" hx-disinherit="*">
 			@BackLink("/tickets", "Tickets")
 			<div class="mb-8">
-				<p class="text-body-sm text-stone-gray tabular-nums">Ticket #{ v.Number } · { v.Status }</p>
+				<p class="flex flex-wrap items-center gap-2 text-body-sm text-stone-gray">
+					<span class="tabular-nums">Ticket #{ v.Number }</span>
+					<span class="badge">{ v.Status }</span>
+					<span class={ templ.KV("font-emphasis text-ink-charcoal", v.Urgent) }>{ v.Priority } priority</span>
+				</p>
 				<h1 class="mt-1 text-heading-sm">{ v.Subject }</h1>
 				<p class="mt-2 text-body-sm text-stone-gray">
 					Opened { v.Created }
@@ -319,7 +325,7 @@ templ TicketActivity(v TicketView) {
 	<ol id="ticket-activity" class="mt-4 space-y-4">
 		for _, e := range v.Events {
 			<li class="flex gap-3">
-				<span class={ "mt-2 h-2 w-2 shrink-0 rounded-full", templ.KV("bg-midnight-wine", e.Kind == "comment"), templ.KV("bg-danger", e.Kind == "sla"), templ.KV("bg-soft-mist", e.Kind != "comment" && e.Kind != "sla") } aria-hidden="true"></span>
+				<span class={ "mt-2 h-2 w-2 shrink-0 rounded-full", templ.KV("bg-midnight-wine", e.Kind == "comment"), templ.KV("bg-danger", e.Kind == "sla"), templ.KV("bg-stone-gray/60", e.Kind != "comment" && e.Kind != "sla") } aria-hidden="true"></span>
 				<div class="min-w-0 flex-1">
 					<p class="text-caption text-stone-gray">
 						{ firstOr(e.Author, "MinoChat") } · { e.Time }

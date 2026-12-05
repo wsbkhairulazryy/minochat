@@ -96,7 +96,7 @@ templ ReportsPage(v ReportsView) {
 		@PageHeader("Reports", v.Period.Label+". Times are measured around the clock; ticket targets use business hours.") {
 			<details class="group relative">
 				<summary class="btn btn-ghost list-none border border-soft-mist [&::-webkit-details-marker]:hidden">Download CSV</summary>
-				<div class="absolute right-0 z-10 mt-2 w-60 rounded-2xl border border-soft-mist bg-paper-white p-2">
+				<div class="absolute left-0 z-10 mt-2 w-60 rounded-2xl sm:left-auto sm:right-0 border border-soft-mist bg-paper-white p-2">
 					<a href={ templ.SafeURL("/reports/export?" + v.query("kind", "conversations")) } class="flex h-10 items-center rounded-lg px-3 text-body-sm hover:bg-warm-parchment" hx-boost="false">Conversations</a>
 					<a href={ templ.SafeURL("/reports/export?" + v.query("kind", "tickets")) } class="flex h-10 items-center rounded-lg px-3 text-body-sm hover:bg-warm-parchment" hx-boost="false">Tickets</a>
 					<a href={ templ.SafeURL("/reports/export?" + v.query("kind", "agents")) } class="flex h-10 items-center rounded-lg px-3 text-body-sm hover:bg-warm-parchment" hx-boost="false">Agents</a>

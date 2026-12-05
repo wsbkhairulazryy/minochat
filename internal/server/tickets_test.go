@@ -147,7 +147,7 @@ func TestTickets(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.checkSLA()
-	expect(t, ben.get("/tickets/1001"), 200, "", "Ticket #1001 · Closed")
+	expect(t, ben.get("/tickets/1001"), 200, "", `<span class="badge">Closed</span>`)
 
 	// A ticket without a conversation; reassigning notifies the new owner.
 	expect(t, ben.post("/tickets", "subject", "Supplier invoice query", "priority", "low"), 200, "/tickets/1002", "Opened ticket #1002")

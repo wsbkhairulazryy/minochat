@@ -523,7 +523,7 @@ func SettingsTabs(current string) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<nav class=\"-mt-2 mb-8 flex max-w-3xl flex-wrap border-b border-soft-mist sm:flex-nowrap sm:gap-1\" aria-label=\"Settings\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<nav class=\"tabs-scroll -mt-2 mb-8 flex max-w-3xl overflow-x-auto border-b border-soft-mist sm:gap-1\" aria-label=\"Settings\" data-scroll-current>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

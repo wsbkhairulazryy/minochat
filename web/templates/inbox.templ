@@ -396,7 +396,11 @@ templ ConversationHeader(view string, c ConversationView) {
 				} else if c.CanHandBack {
 					<form method="post" action={ templ.SafeURL("/inbox/" + c.ID + "/handback") } hx-confirm={ c.BotName + " (AI) will answer the customer's next message. The conversation leaves your queue." }>
 						<input type="hidden" name="view" value={ view }/>
-						<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">Hand back to { c.BotName }</button>
+						<button type="submit" class="btn btn-ghost h-9 border border-soft-mist">
+							<span class="sm:hidden">Hand back</span>
+							<span class="hidden sm:inline">Hand back to { c.BotName }</span>
+							<span class="sr-only sm:hidden"> to { c.BotName }</span>
+						</button>
 					</form>
 				}
 				<a href={ templ.SafeURL("/tickets/new?conversation=" + c.ID) } class="btn btn-ghost h-9 border border-soft-mist">New ticket</a>
@@ -496,7 +500,7 @@ templ Thread(msgs []MessageView, forCustomer bool) {
 				<li class="mx-auto max-w-[90%] rounded-lg border border-soft-mist bg-paper-white px-3 py-2 text-center text-body-sm text-stone-gray">
 					<p class="whitespace-pre-line">{ m.Body }</p>
 					<p class="mt-1 flex items-center justify-center gap-1.5 text-caption">
-						Automatic reply · { m.Time }
+						Automatic message · { m.Time }
 						@deliveryMark(m)
 					</p>
 				</li>
@@ -705,7 +709,7 @@ templ textComposer(c ConversationView) {
 		</div>
 	} else {
 		<form
-			class="composer border-t border-soft-mist bg-paper-white px-4 py-3 sm:px-6"
+			class="composer relative border-t border-soft-mist bg-paper-white px-4 py-3 sm:px-6"
 			hx-post={ "/inbox/" + c.ID + "/messages" }
 			hx-target="find [data-form-error]"
 			hx-swap="innerHTML"
@@ -779,9 +783,9 @@ templ ReplyBox(c ConversationView, value string) {
 // savedRepliesPicker lists saved replies; choosing one puts it in the box.
 // Typing / at the start of the box opens it too (app.js).
 templ savedRepliesPicker(c ConversationView) {
-	<details class="relative" data-replies-picker>
+	<details data-replies-picker>
 		<summary class="btn btn-ghost h-9 list-none border border-soft-mist [&::-webkit-details-marker]:hidden">Saved replies</summary>
-		<div class="absolute bottom-full left-0 z-20 mb-2 w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-soft-mist bg-paper-white p-3">
+		<div class="absolute bottom-full left-4 z-20 mb-2 w-[min(28rem,calc(100%-2rem))] rounded-2xl sm:left-6 border border-soft-mist bg-paper-white p-3">
 			<label for="replies-search" class="sr-only">Search saved replies</label>
 			<input
 				id="replies-search"

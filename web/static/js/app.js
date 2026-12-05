@@ -225,4 +225,22 @@
       }
     }
   });
+
+  // ---- Scrolling tab rows: keep the current tab in view ----------------------
+  function initTabs(root) {
+    (root || document).querySelectorAll("[data-scroll-current]").forEach(function (nav) {
+      var cur = nav.querySelector('[aria-current="page"]');
+      if (cur && nav.scrollWidth > nav.clientWidth) {
+        nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2;
+      }
+      var update = function () {
+        nav.classList.toggle("at-end", nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 2);
+        nav.classList.toggle("scrolled", nav.scrollLeft > 2);
+      };
+      update();
+      nav.addEventListener("scroll", update, { passive: true });
+    });
+  }
+  document.addEventListener("DOMContentLoaded", function () { initTabs(); });
+  document.addEventListener("htmx:afterSettle", function (e) { initTabs(e.detail.target); });
 })();

@@ -141,7 +141,7 @@ func ReportsPage(v ReportsView) templ.Component {
 					}()
 				}
 				ctx = templ.InitializeContext(ctx)
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<details class=\"group relative\"><summary class=\"btn btn-ghost list-none border border-soft-mist [&::-webkit-details-marker]:hidden\">Download CSV</summary><div class=\"absolute right-0 z-10 mt-2 w-60 rounded-2xl border border-soft-mist bg-paper-white p-2\"><a href=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<details class=\"group relative\"><summary class=\"btn btn-ghost list-none border border-soft-mist [&::-webkit-details-marker]:hidden\">Download CSV</summary><div class=\"absolute left-0 z-10 mt-2 w-60 rounded-2xl sm:left-auto sm:right-0 border border-soft-mist bg-paper-white p-2\"><a href=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

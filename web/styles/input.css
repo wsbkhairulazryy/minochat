@@ -309,6 +309,19 @@
   .chart-mark:focus-visible .chart-hit { stroke: var(--color-royal-violet); stroke-width: 2px; }
 }
 
+/* A row of tabs that scrolls sideways on small screens, with a fade at the
+   right edge so it's clear there's more. */
+@layer components {
+  .tabs-scroll { scrollbar-width: none; }
+  .tabs-scroll::-webkit-scrollbar { display: none; }
+  @media (width < 40rem) {
+    .tabs-scroll { mask-image: linear-gradient(to right, #000 85%, transparent); }
+    .tabs-scroll.scrolled { mask-image: linear-gradient(to right, transparent, #000 15%, #000 85%, transparent); }
+    .tabs-scroll.scrolled.at-end { mask-image: linear-gradient(to right, transparent, #000 15%); }
+    .tabs-scroll.at-end:not(.scrolled) { mask-image: none; }
+  }
+}
+
 /* Loading indicators (htmx adds .htmx-request while a request runs). */
 @layer components {
   .htmx-indicator {

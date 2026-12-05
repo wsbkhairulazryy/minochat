@@ -116,4 +116,12 @@ Use `tabular-nums` for numbers that line up (times, counts, ticket numbers).
 - A live-refreshing wrapper (`hx-get` + `hx-select`/`hx-target`) that contains
   forms or links needs `hx-disinherit="*"`, or the forms inherit its swap and
   only part of the page changes after saving.
+- Popovers open where they cover nothing the person is using: the saved
+  replies list opens above the whole composer; dropdown menus that start at
+  the left edge on phones open to the right (`left-0 sm:right-0`).
+- Rows of tabs never wrap: on phones they scroll sideways (`tabs-scroll`,
+  `data-scroll-current`), fade at the edges that have more, and keep the
+  current tab in view.
+- Show who or what a message is about: notifications and lists name the
+  customer ("Visitor 7a65" when they gave no name), never "a conversation".
 - Build new screens from these classes. Add a new component here and to the style guide before using it in several places.

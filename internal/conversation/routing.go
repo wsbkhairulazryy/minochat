@@ -82,7 +82,11 @@ func (s *Service) AssignWaiting(ctx context.Context, orgID uuid.UUID) (int, erro
 			if err := note(ctx, q, orgID, w.ID, nil, "Assigned to "+agent.Name+" automatically."); err != nil {
 				return err
 			}
-			if err := s.notifyAssigned(ctx, tx, batch, orgID, agent.ID, nil, w.ID, ""); err != nil {
+			name := ""
+			if c, err := q.GetConversation(ctx, store.GetConversationParams{ID: w.ID, OrganizationID: orgID}); err == nil {
+				name = DisplayName(c.ContactName, c.ContactID)
+			}
+			if err := s.notifyAssigned(ctx, tx, batch, orgID, agent.ID, nil, w.ID, name); err != nil {
 				return err
 			}
 			assigned = append(assigned, done{w.ID})
